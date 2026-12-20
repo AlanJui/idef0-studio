@@ -178,6 +178,12 @@ test("範例模型可產生繁中系統企劃書，且只使用模型既有內�
   assert.match(markdown, /## 6\. 待釐清的邊界問題/);
   assert.match(markdown, /字幕合成器、影片合成器、語音合成器/);
   assert.match(markdown, /## 7\. 模型完整度/);
+  assert.match(markdown, /## 附錄/);
+  assert.match(markdown, /```mermaid/);
+  assert.match(markdown, /flowchart LR/);
+  assert.match(markdown, /flowchart TD/);
+  assert.match(markdown, /漢字注音工作表/);
+  assert.match(markdown, /製作漢字標音網頁/);
   assert.doesNotMatch(markdown, /minnan-voice/);
   assert.doesNotMatch(markdown, /預算|時程|利害關係人/);
 });
@@ -193,6 +199,9 @@ test("空白模型仍可產生企劃書並指出缺漏", () => {
   assert.match(markdown, /A-0 尚未列出控制/);
   assert.match(markdown, /A-0 尚未列出機制/);
   assert.match(markdown, /目前只有 A-0 黑箱/);
+  assert.match(markdown, /## 附錄/);
+  assert.match(markdown, /```mermaid/);
+  assert.match(markdown, /A0 新系統/);
   assert.doesNotMatch(markdown, /閩音詩詞MV産生器/);
 });
 
@@ -201,4 +210,6 @@ test("再分解後的企劃書會列入下一層活動", () => {
   assert.match(markdown, /A11 /);
   assert.match(markdown, /下一層分解：A1/);
   assert.match(markdown, /### A1 /);
+  assert.match(markdown, /## 附錄/);
+  assert.match(markdown, /A11/);
 });

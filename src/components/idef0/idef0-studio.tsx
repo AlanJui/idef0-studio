@@ -296,7 +296,7 @@ export function Idef0Studio() {
               )
             }
           >
-            匯出 系統企劃書.md
+            匯出企統企劃書
           </Button>
         </div>
       </div>

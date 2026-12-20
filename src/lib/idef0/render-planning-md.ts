@@ -9,6 +9,7 @@ import {
 } from "./model";
 import type { Activity, IcomItem, IcomKind, Idef0Model } from "./types";
 import { ICOM_ORDER } from "./types";
+import { renderDiagramMermaid } from "./render-mermaid";
 import { deriveBoundary, verifyModel } from "./verify";
 
 export const PLANNING_DOCUMENT_FILENAME = "系統企劃書.md";
@@ -149,6 +150,53 @@ function decompositionTree(model: Idef0Model): string[] {
   }
 
   if (context) walk(context.id, "  ");
+  return lines;
+}
+
+function mermaidAppendix(model: Idef0Model): string[] {
+  const lines: string[] = ["## 附錄", ""];
+  const nodes = listDiagramNodes(model);
+  if (nodes.length === 0) {
+    lines.push("目前模型沒有可繪製的圖。");
+    lines.push("");
+    return lines;
+  }
+
+  lines.push(
+    "以下 Mermaid 由目前模型產生，與應用程式既有的 Mermaid 匯出相同。支援 Mermaid 的 Markdown 檢視器可直接繪出這些圖。"
+  );
+  lines.push("");
+
+  for (const node of nodes) {
+    const diagram = model.diagrams[node];
+    const heading =
+      node === "A-0"
+        ? "A-0 黑箱"
+        : `${node} ${textOrMissing(diagram?.title, node)}`;
+    lines.push(`### ${heading}`);
+    lines.push("");
+    if (!diagram) {
+      lines.push(`圖 ${node} 不在目前模型中，無法以 Mermaid 表示。`);
+      lines.push("");
+      continue;
+    }
+    if (diagram.activities.length === 0) {
+      lines.push(`圖 ${node} 沒有活動，無法以 Mermaid 表示。`);
+      lines.push("");
+      continue;
+    }
+    const mermaid = renderDiagramMermaid(model, node).trimEnd();
+    if (!mermaid || mermaid === "flowchart LR" || mermaid === "flowchart TD") {
+      lines.push(`圖 ${node} 無法以 Mermaid 表示。`);
+      lines.push("");
+      continue;
+    }
+    lines.push("```mermaid");
+    lines.push(mermaid);
+    lines.push("```");
+    lines.push("");
+  }
+
   return lines;
 }
 
@@ -345,6 +393,7 @@ export function renderPlanningDocument(model: Idef0Model): string {
     for (const gap of gaps) lines.push(`- ${gap}`);
   }
   lines.push("");
+  lines.push(...mermaidAppendix(model));
 
   return lines.join("\n");
 }
