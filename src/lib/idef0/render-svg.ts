@@ -59,7 +59,7 @@ export function renderLayoutSvg(
     parts.push(
       `<polyline points="${pointsAttr(arrow.points)}" fill="none" stroke="${color}" stroke-width="2.2"${dash}/>`
     );
-    const head = arrowHead(arrow.points);
+    const head = arrow.arrow === false ? "" : arrowHead(arrow.points);
     if (head) {
       parts.push(`<polygon points="${head}" fill="${color}"/>`);
     }
@@ -94,7 +94,7 @@ export function renderLayoutSvg(
       );
     });
     parts.push(
-      `<text x="${box.x + box.w - 8}" y="${box.y + box.h - 8}" text-anchor="end" font-family="'Noto Sans TC','Microsoft JhengHei',sans-serif" font-size="11" fill="#a9b8c9">${escapeXml(box.number > 0 ? `${box.number}  ${box.id}` : box.id)}</text>`
+      `<text x="${box.x + box.w - 8}" y="${box.y + box.h - 8}" text-anchor="end" font-family="'Noto Sans TC','Microsoft JhengHei',sans-serif" font-size="11" fill="#a9b8c9">${escapeXml(box.id)}</text>`
     );
     parts.push(`</g>`);
   }

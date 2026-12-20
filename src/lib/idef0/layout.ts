@@ -1,4 +1,4 @@
-import { itemKey, itemLabel } from "./model";
+import { itemKey, itemLabel, parentDiagramNode } from "./model";
 import type { Activity, Diagram, IcomItem, IcomKind, Idef0Model } from "./types";
 
 export type Point = { x: number; y: number };
@@ -28,6 +28,7 @@ export type LayoutArrow = {
   points: Point[];
   label?: string;
   labelAt?: Point;
+  arrow?: boolean;
 };
 
 export type DiagramLayout = {
@@ -263,12 +264,18 @@ function layoutContext(model: Idef0Model, diagram: Diagram): DiagramLayout {
 function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout {
   const activities = diagram.activities;
   const n = activities.length;
-  const left = 320;
-  const top = 128;
-  const stepX = 250;
-  const stepY = 132;
-  const width = left + (n - 1) * stepX + BOX_W + 320;
-  const height = top + (n - 1) * stepY + BOX_H + 230;
+  const parentNode = parentDiagramNode(diagram.node) ?? "上層";
+  const maxOutputs = Math.max(
+    1,
+    ...activities.map((activity) => activity.outputs.filter((item) => itemKey(item)).length)
+  );
+  const channelGap = Math.max(88, 36 + maxOutputs * 16);
+  const left = 300;
+  const top = 108;
+  const stepX = BOX_W + channelGap;
+  const stepY = 168;
+  const width = left + (n - 1) * stepX + BOX_W + 300;
+  const height = top + (n - 1) * stepY + BOX_H + 96;
 
   const boxes: LayoutBox[] = activities.map((activity, index) => ({
     id: activity.id,
@@ -286,146 +293,122 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
   const labels: LayoutLabel[] = [];
   const arrows: LayoutArrow[] = [];
 
-  const externalInputs = uniqueExternal(
-    activities.flatMap((activity) => activity.inputs),
-    producers
-  );
-  const externalControls = uniqueExternal(
-    activities.flatMap((activity) => activity.controls),
-    producers
-  );
   const consumed = new Set(
     activities.flatMap((activity) =>
       [...activity.inputs, ...activity.controls].map(itemKey).filter(Boolean)
     )
   );
-  const externalOutputs = uniqueItemsByName(
-    activities
-      .flatMap((activity) => activity.outputs)
-      .filter((item) => !consumed.has(itemKey(item)))
-  );
-  const mechanisms = uniqueItemsByName(activities.flatMap((activity) => activity.mechanisms));
 
   const inputPorts = assignSidePorts(boxes, bags, "inputs", "left");
   const outputPorts = assignSidePorts(boxes, bags, "outputs", "right");
   const controlPorts = assignSidePorts(boxes, bags, "controls", "top");
   const mechPorts = assignSidePorts(boxes, bags, "mechanisms", "bottom");
 
-  externalInputs.forEach((item, index) => {
-    const y = 78 + index * 36;
-    labels.push({
-      id: `ext-in-${index}`,
-      kind: "input",
-      text: itemLabel(item),
-      x: 24,
-      y: y + 4,
-      anchor: "start",
-    });
-    const consumers = activities.filter((activity) =>
-      activity.inputs.some((input) => itemKey(input) === itemKey(item))
-    );
-    consumers.forEach((consumer, consumerIndex) => {
-      const box = boxById.get(consumer.id);
-      const port = inputPorts.get(`${consumer.id}:${itemKey(item)}`);
-      if (!box || port == null) return;
-      const joinX = 268 + consumerIndex * 8;
-      arrows.push({
-        id: `ext-in-${itemKey(item)}-${consumer.id}`,
+  for (const activity of activities) {
+    const box = boxById.get(activity.id);
+    if (!box) continue;
+
+    activity.inputs.forEach((item, index) => {
+      const key = itemKey(item);
+      if (!key || producers.has(key)) return;
+      const port = inputPorts.get(`${activity.id}:${key}`);
+      if (port == null) return;
+      labels.push({
+        id: `ext-in-${activity.id}-${index}`,
         kind: "input",
-        points: polyline([
-          { x: 276, y },
-          { x: joinX, y },
-          { x: joinX, y: port },
+        text: itemLabel(item),
+        x: box.x - 44,
+        y: port + 4,
+        anchor: "end",
+      });
+      labels.push({
+        id: `ext-in-src-${activity.id}-${index}`,
+        kind: "caption",
+        text: parentNode,
+        x: box.x - 22,
+        y: port - 8,
+        anchor: "middle",
+      });
+      arrows.push({
+        id: `ext-in-${key}-${activity.id}`,
+        kind: "input",
+        points: [
+          { x: box.x - 36, y: port },
           { x: box.x, y: port },
-        ]),
+        ],
       });
     });
-  });
 
-  externalOutputs.forEach((item, index) => {
-    const producer = producers.get(itemKey(item));
-    const box = producer ? boxById.get(producer.id) : undefined;
-    const port = producer ? outputPorts.get(`${producer.id}:${itemKey(item)}`) : undefined;
-    const y = box && port != null ? port : 90 + index * 36;
-    const labelX = width - 24;
-    labels.push({
-      id: `ext-out-${index}`,
-      kind: "output",
-      text: itemLabel(item),
-      x: labelX,
-      y: y + 4,
-      anchor: "end",
-    });
-    if (box && port != null) {
+    activity.outputs.forEach((item, index) => {
+      const key = itemKey(item);
+      if (!key || consumed.has(key)) return;
+      const port = outputPorts.get(`${activity.id}:${key}`);
+      if (port == null) return;
       arrows.push({
-        id: `ext-out-${itemKey(item)}`,
+        id: `ext-out-${key}-${activity.id}`,
         kind: "output",
-        points: polyline([
+        points: [
           { x: box.x + box.w, y: port },
-          { x: width - 280, y: port },
-        ]),
+          { x: box.x + box.w + 36, y: port },
+        ],
       });
-    }
-  });
-
-  externalControls.forEach((item, index) => {
-    const x = left + index * 150;
-    labels.push({
-      id: `ext-ctrl-${index}`,
-      kind: "control",
-      text: itemLabel(item),
-      x,
-      y: 36,
-      anchor: "start",
+      labels.push({
+        id: `ext-out-${activity.id}-${index}`,
+        kind: "output",
+        text: itemLabel(item),
+        x: box.x + box.w + 44,
+        y: port + 4,
+        anchor: "start",
+      });
     });
-    const consumers = activities.filter((activity) =>
-      activity.controls.some((control) => itemKey(control) === itemKey(item))
-    );
-    consumers.forEach((consumer) => {
-      const box = boxById.get(consumer.id);
-      const port = controlPorts.get(`${consumer.id}:${itemKey(item)}`);
-      if (!box || port == null) return;
-      arrows.push({
-        id: `ext-ctrl-${itemKey(item)}-${consumer.id}`,
+
+    activity.controls.forEach((item, index) => {
+      const key = itemKey(item);
+      if (!key || producers.has(key)) return;
+      const port = controlPorts.get(`${activity.id}:${key}`);
+      if (port == null) return;
+      labels.push({
+        id: `ext-ctrl-${activity.id}-${index}`,
         kind: "control",
-        points: polyline([
-          { x: x + 20, y: 48 },
-          { x: x + 20, y: 64 },
-          { x: port, y: 64 },
-          { x: port, y: box.y },
-        ]),
+        text: `${parentNode}: ${itemLabel(item)}`,
+        x: port,
+        y: box.y - 34,
+        anchor: "middle",
       });
-    });
-  });
-
-  mechanisms.forEach((item, index) => {
-    const y = height - 58 - (mechanisms.length - 1 - index) * 28;
-    labels.push({
-      id: `ext-mech-${index}`,
-      kind: "mechanism",
-      text: itemLabel(item),
-      x: 24,
-      y,
-      anchor: "start",
-    });
-    const consumers = activities.filter((activity) =>
-      activity.mechanisms.some((mech) => itemKey(mech) === itemKey(item))
-    );
-    consumers.forEach((consumer) => {
-      const box = boxById.get(consumer.id);
-      const port = mechPorts.get(`${consumer.id}:${itemKey(item)}`);
-      if (!box || port == null) return;
       arrows.push({
-        id: `ext-mech-${itemKey(item)}-${consumer.id}`,
-        kind: "mechanism",
-        points: polyline([
-          { x: 250, y: y - 6 },
-          { x: port, y: y - 6 },
-          { x: port, y: box.y + box.h },
-        ]),
+        id: `ext-ctrl-${key}-${activity.id}`,
+        kind: "control",
+        points: [
+          { x: port, y: box.y - 26 },
+          { x: port, y: box.y },
+        ],
       });
     });
-  });
+
+    activity.mechanisms.forEach((item, index) => {
+      const key = itemKey(item);
+      if (!key) return;
+      const port = mechPorts.get(`${activity.id}:${key}`);
+      if (port == null) return;
+      const labelY = box.y + box.h + 40;
+      labels.push({
+        id: `ext-mech-${activity.id}-${index}`,
+        kind: "mechanism",
+        text: `${parentNode}: ${itemLabel(item)}`,
+        x: port,
+        y: labelY,
+        anchor: "middle",
+      });
+      arrows.push({
+        id: `ext-mech-${key}-${activity.id}`,
+        kind: "mechanism",
+        points: [
+          { x: port, y: labelY - 16 },
+          { x: port, y: box.y + box.h },
+        ],
+      });
+    });
+  }
 
   for (const activity of activities) {
     for (const output of activity.outputs) {
@@ -440,17 +423,27 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
       const producerBox = boxById.get(activity.id);
       const outPort = outputPorts.get(`${activity.id}:${key}`);
       if (!producerBox || outPort == null) continue;
-      const siblingIndex = activity.outputs.findIndex((item) => itemKey(item) === key);
-      const busX = producerBox.x + producerBox.w + 22 + Math.max(0, siblingIndex) * 10;
+      const siblingIndex = Math.max(
+        0,
+        activity.outputs.findIndex((item) => itemKey(item) === key)
+      );
+      const channelX = producerBox.x + producerBox.w + 18 + siblingIndex * 14;
       arrows.push({
         id: `int-trunk-${activity.id}-${key}`,
         kind: "output",
         points: [
           { x: producerBox.x + producerBox.w, y: outPort },
-          { x: busX, y: outPort },
+          { x: channelX, y: outPort },
         ],
-        label: itemLabel(output),
-        labelAt: { x: busX + 8, y: outPort - 8 },
+        arrow: false,
+      });
+      labels.push({
+        id: `int-label-${activity.id}-${key}`,
+        kind: "output",
+        text: itemLabel(output),
+        x: channelX + 8,
+        y: outPort - 8,
+        anchor: "start",
       });
       consumers.forEach((consumer) => {
         const consumerBox = boxById.get(consumer.id);
@@ -464,8 +457,8 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
             id: `int-ctrl-${activity.id}-${consumer.id}-${key}`,
             kind: "control",
             points: polyline([
-              { x: busX, y: outPort },
-              { x: busX, y: riseY },
+              { x: channelX, y: outPort },
+              { x: channelX, y: riseY },
               { x: port, y: riseY },
               { x: port, y: consumerBox.y },
             ]),
@@ -474,14 +467,12 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
         }
         const port = inputPorts.get(`${consumer.id}:${key}`);
         if (port == null) return;
-        const approachX = consumerBox.x - 22;
         arrows.push({
           id: `int-in-${activity.id}-${consumer.id}-${key}`,
           kind: "input",
           points: polyline([
-            { x: busX, y: outPort },
-            { x: busX, y: port },
-            { x: approachX, y: port },
+            { x: channelX, y: outPort },
+            { x: channelX, y: port },
             { x: consumerBox.x, y: port },
           ]),
         });
@@ -498,25 +489,6 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
     labels,
     arrows,
   };
-}
-
-function uniqueItemsByName(items: IcomItem[]): IcomItem[] {
-  const seen = new Set<string>();
-  const result: IcomItem[] = [];
-  for (const item of items) {
-    const key = itemKey(item);
-    if (!key || seen.has(key)) continue;
-    seen.add(key);
-    result.push(item);
-  }
-  return result;
-}
-
-function uniqueExternal(
-  items: IcomItem[],
-  producers: Map<string, Activity>
-): IcomItem[] {
-  return uniqueItemsByName(items.filter((item) => !producers.has(itemKey(item))));
 }
 
 function assignSidePorts(

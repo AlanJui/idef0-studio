@@ -6,8 +6,32 @@ import { verifyCurrent, verifyModel } from "./verify";
 import { renderDiagramSvg } from "./render-svg";
 import { renderDiagramDot } from "./render-dot";
 import { renderDiagramMermaid } from "./render-mermaid";
-import { layoutDiagram } from "./layout";
+import { layoutDiagram, type LayoutBox, type Point } from "./layout";
 import { decomposeActivity } from "./model";
+
+function segmentCrossesBox(start: Point, end: Point, box: LayoutBox): boolean {
+  const left = Math.min(start.x, end.x);
+  const right = Math.max(start.x, end.x);
+  const top = Math.min(start.y, end.y);
+  const bottom = Math.max(start.y, end.y);
+  if (start.y === end.y) {
+    return (
+      start.y > box.y &&
+      start.y < box.y + box.h &&
+      left < box.x + box.w &&
+      right > box.x
+    );
+  }
+  if (start.x === end.x) {
+    return (
+      start.x > box.x &&
+      start.x < box.x + box.w &&
+      top < box.y + box.h &&
+      bottom > box.y
+    );
+  }
+  return true;
+}
 
 test("可解析使用者提供的 A-0 與 A0 YAML", () => {
   const model = parseImportedYaml([
@@ -48,6 +72,27 @@ test("A0 圖會排出四個活動方塊，並畫出內部資料流", () => {
   assert.match(svg, /製作漢字標音網頁/);
   assert.match(svg, /閩音詩詞MV影片/);
   assert.match(svg, /漢字標音網頁/);
+  assert.match(svg, />A1</);
+  assert.doesNotMatch(svg, /1  A1/);
+  assert.match(svg, /漢字注音工作表/);
+  assert.match(svg, />A-0</);
+  const inputArrow = layout.arrows.find((arrow) => arrow.id === "ext-in-漢字注音工作表-A1");
+  assert.ok(inputArrow);
+  assert.equal(inputArrow.points[0]?.y, inputArrow.points.at(-1)?.y);
+  assert.equal(inputArrow.points.at(-1)?.x, layout.boxes[0]?.x);
+  for (const arrow of layout.arrows) {
+    for (let index = 1; index < arrow.points.length; index += 1) {
+      const start = arrow.points[index - 1];
+      const end = arrow.points[index];
+      for (const box of layout.boxes) {
+        assert.equal(
+          segmentCrossesBox(start, end, box),
+          false,
+          `${arrow.id} 穿過 ${box.id}`
+        );
+      }
+    }
+  }
   assert.match(svg, /stroke="#9ec9d6"/);
   assert.match(svg, /stroke="#7dcea0"/);
   assert.match(svg, /fill="#9ec9d6"/);

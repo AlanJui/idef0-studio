@@ -113,7 +113,7 @@ export function renderDiagramDot(model: Idef0Model, node: string): string {
   );
   for (const activity of diagram.activities) {
     lines.push(
-      `  ${activity.id} [label=${q(`${activity.number}. ${activity.name}\\n[${activity.id}]`)}];`
+      `  ${activity.id} [label=${q(`${activity.name}\\n[${activity.id}]`)}];`
     );
   }
 
