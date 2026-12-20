@@ -321,14 +321,6 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
         y: port + 4,
         anchor: "end",
       });
-      labels.push({
-        id: `ext-in-src-${activity.id}-${index}`,
-        kind: "caption",
-        text: parentNode,
-        x: box.x - 22,
-        y: port - 8,
-        anchor: "middle",
-      });
       arrows.push({
         id: `ext-in-${key}-${activity.id}`,
         kind: "input",

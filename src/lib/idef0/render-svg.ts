@@ -9,8 +9,68 @@ function escapeXml(value: string): string {
     .replaceAll('"', "&quot;");
 }
 
-function pointsAttr(points: { x: number; y: number }[]): string {
-  return points.map((point) => `${point.x},${point.y}`).join(" ");
+type Segment = {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: string;
+  dash: string;
+};
+
+const HOP_RADIUS = 7;
+
+function arrowSegments(
+  points: { x: number; y: number }[],
+  color: string,
+  dash: string
+): Segment[] {
+  const segments: Segment[] = [];
+  for (let index = 1; index < points.length; index += 1) {
+    const start = points[index - 1];
+    const end = points[index];
+    if (start.x === end.x && start.y === end.y) continue;
+    segments.push({
+      x1: start.x,
+      y1: start.y,
+      x2: end.x,
+      y2: end.y,
+      color,
+      dash,
+    });
+  }
+  return segments;
+}
+
+function crosses(vertical: Segment, horizontal: Segment): number | null {
+  if (vertical.x1 !== vertical.x2 || horizontal.y1 !== horizontal.y2) return null;
+  const x = vertical.x1;
+  const y = horizontal.y1;
+  const left = Math.min(horizontal.x1, horizontal.x2);
+  const right = Math.max(horizontal.x1, horizontal.x2);
+  const top = Math.min(vertical.y1, vertical.y2);
+  const bottom = Math.max(vertical.y1, vertical.y2);
+  if (x <= left || x >= right || y <= top || y >= bottom) return null;
+  return y;
+}
+
+function verticalHopPath(segment: Segment, hops: number[]): string {
+  const down = segment.y2 >= segment.y1;
+  const ordered = [...hops].sort((a, b) => (down ? a - b : b - a));
+  let path = `M ${segment.x1} ${segment.y1}`;
+  let cursor = segment.y1;
+  for (const hop of ordered) {
+    const before = down ? hop - HOP_RADIUS : hop + HOP_RADIUS;
+    const after = down ? hop + HOP_RADIUS : hop - HOP_RADIUS;
+    const clearOfStart = down ? before > cursor + 1 : before < cursor - 1;
+    const clearOfEnd = down ? after < segment.y2 - 1 : after > segment.y2 + 1;
+    if (!clearOfStart || !clearOfEnd) continue;
+    path += ` L ${segment.x1} ${before}`;
+    path += ` A ${HOP_RADIUS} ${HOP_RADIUS} 0 0 ${down ? 1 : 0} ${segment.x1} ${after}`;
+    cursor = after;
+  }
+  path += ` L ${segment.x2} ${segment.y2}`;
+  return path;
 }
 
 export function renderDiagramSvg(
@@ -52,13 +112,39 @@ export function renderLayoutSvg(
   parts.push(`<text x="298" y="${layout.height - 22}" fill="${ICOM_COLOR.mechanism}">下 M 機制</text>`);
   parts.push(`</g>`);
 
-  for (const arrow of layout.arrows) {
+  const segments = layout.arrows.flatMap((arrow) => {
     const color = ICOM_COLOR[arrow.kind];
     const dash =
       arrow.kind === "control" ? ' stroke-dasharray="6 4"' : arrow.kind === "mechanism" ? ' stroke-dasharray="2 4"' : "";
+    return arrowSegments(arrow.points, color, dash);
+  });
+  const horizontals = segments.filter((segment) => segment.y1 === segment.y2);
+  const verticals = segments.filter((segment) => segment.x1 === segment.x2);
+  const diagonals = segments.filter(
+    (segment) => segment.x1 !== segment.x2 && segment.y1 !== segment.y2
+  );
+
+  for (const segment of horizontals) {
     parts.push(
-      `<polyline points="${pointsAttr(arrow.points)}" fill="none" stroke="${color}" stroke-width="2.2"${dash}/>`
+      `<line x1="${segment.x1}" y1="${segment.y1}" x2="${segment.x2}" y2="${segment.y2}" stroke="${segment.color}" stroke-width="2.2"${segment.dash}/>`
     );
+  }
+  for (const segment of diagonals) {
+    parts.push(
+      `<line x1="${segment.x1}" y1="${segment.y1}" x2="${segment.x2}" y2="${segment.y2}" stroke="${segment.color}" stroke-width="2.2"${segment.dash}/>`
+    );
+  }
+  for (const segment of verticals) {
+    const hops = horizontals
+      .map((horizontal) => crosses(segment, horizontal))
+      .filter((hop): hop is number => hop != null);
+    parts.push(
+      `<path d="${verticalHopPath(segment, hops)}" fill="none" stroke="${segment.color}" stroke-width="2.2"${segment.dash}/>`
+    );
+  }
+
+  for (const arrow of layout.arrows) {
+    const color = ICOM_COLOR[arrow.kind];
     const head = arrow.arrow === false ? "" : arrowHead(arrow.points);
     if (head) {
       parts.push(`<polygon points="${head}" fill="${color}"/>`);

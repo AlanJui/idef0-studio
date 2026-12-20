@@ -75,7 +75,8 @@ test("A0 圖會排出四個活動方塊，並畫出內部資料流", () => {
   assert.match(svg, />A1</);
   assert.doesNotMatch(svg, /1  A1/);
   assert.match(svg, /漢字注音工作表/);
-  assert.match(svg, />A-0</);
+  assert.doesNotMatch(svg, />A-0</);
+  assert.match(svg, / A 7 7 /);
   const inputArrow = layout.arrows.find((arrow) => arrow.id === "ext-in-漢字注音工作表-A1");
   assert.ok(inputArrow);
   assert.equal(inputArrow.points[0]?.y, inputArrow.points.at(-1)?.y);
