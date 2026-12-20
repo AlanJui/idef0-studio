@@ -70,6 +70,12 @@ test("可輸出 Graphviz 四向埠與 Mermaid 語法", () => {
   const mermaid = renderDiagramMermaid(model, "A-0");
   assert.match(mermaid, /flowchart LR/);
   assert.match(mermaid, /漢字注音工作表/);
+  const downward = renderDiagramMermaid(model, "A0");
+  assert.match(downward, /flowchart TD/);
+  assert.match(downward, /direction TD/);
+  assert.match(downward, /A1 ~~~ A2/);
+  const sideways = renderDiagramMermaid(model, "A0", "LR");
+  assert.match(sideways, /flowchart LR/);
 });
 
 test("YAML 匯出後可再匯入", () => {

@@ -2,6 +2,8 @@ import { itemKey, itemLabel } from "./model";
 import { deriveBoundary } from "./verify";
 import type { Idef0Model } from "./types";
 
+export type MermaidDirection = "TD" | "LR";
+
 function nid(prefix: string, index: number): string {
   return `${prefix}${index}`;
 }
@@ -10,10 +12,20 @@ function mmd(value: string): string {
   return value.replaceAll('"', "'");
 }
 
-export function renderDiagramMermaid(model: Idef0Model, node: string): string {
+export function defaultMermaidDirection(node: string, activityCount: number): MermaidDirection {
+  if (node === "A-0" || activityCount <= 1) return "LR";
+  return "TD";
+}
+
+export function renderDiagramMermaid(
+  model: Idef0Model,
+  node: string,
+  direction?: MermaidDirection
+): string {
   const diagram = model.diagrams[node];
-  if (!diagram) return "flowchart LR\n";
-  const lines = ["flowchart LR"];
+  const dir = direction ?? defaultMermaidDirection(node, diagram?.activities.length ?? 0);
+  if (!diagram) return `flowchart ${dir}\n`;
+  const lines = [`flowchart ${dir}`];
 
   if (node === "A-0" || diagram.activities.length === 1) {
     const activity = diagram.activities[0];
@@ -41,14 +53,23 @@ export function renderDiagramMermaid(model: Idef0Model, node: string): string {
 
   const derived = deriveBoundary(diagram.activities);
   const produced = new Map<string, string>();
+
+  lines.push("  subgraph processes[\"作業流程\"]");
+  lines.push(`    direction ${dir}`);
   for (const activity of diagram.activities) {
     lines.push(
-      `  ${activity.id}["${activity.number}. ${mmd(activity.name)}"]`
+      `    ${activity.id}["${activity.number}. ${mmd(activity.name)}"]`
     );
     for (const output of activity.outputs) {
       produced.set(itemKey(output), activity.id);
     }
   }
+  for (let i = 0; i < diagram.activities.length - 1; i += 1) {
+    const current = diagram.activities[i];
+    const next = diagram.activities[i + 1];
+    lines.push(`    ${current.id} ~~~ ${next.id}`);
+  }
+  lines.push("  end");
 
   derived.inputs.forEach((item, index) => {
     lines.push(`  ${nid("I", index)}["I ${mmd(itemLabel(item))}"]`);

@@ -15,7 +15,11 @@ import {
   updateActivity,
 } from "@/lib/idef0/model";
 import { renderDiagramDot } from "@/lib/idef0/render-dot";
-import { renderDiagramMermaid } from "@/lib/idef0/render-mermaid";
+import {
+  defaultMermaidDirection,
+  renderDiagramMermaid,
+  type MermaidDirection,
+} from "@/lib/idef0/render-mermaid";
 import { renderDiagramSvg } from "@/lib/idef0/render-svg";
 import { loadSampleModel } from "@/lib/idef0/sample";
 import type { Activity, IcomItem, IcomKind, Idef0Model } from "@/lib/idef0/types";
@@ -88,6 +92,7 @@ export function Idef0Studio() {
   const [node, setNode] = useState("A-0");
   const [selectedId, setSelectedId] = useState<string | null>("A0");
   const [yamlTab, setYamlTab] = useState<"a-0" | "child" | "model">("a-0");
+  const [mermaidDirection, setMermaidDirection] = useState<MermaidDirection>("LR");
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -112,6 +117,13 @@ export function Idef0Studio() {
   }, [model]);
 
   const diagram = model.diagrams[node] ?? model.diagrams["A-0"];
+  const mermaidText = renderDiagramMermaid(model, diagram.node, mermaidDirection);
+
+  useEffect(() => {
+    setMermaidDirection(
+      defaultMermaidDirection(diagram.node, diagram.activities.length)
+    );
+  }, [diagram.node, diagram.activities.length]);
   const selected =
     diagram.activities.find((activity) => activity.id === selectedId) ??
     diagram.activities[0] ??
@@ -500,6 +512,23 @@ export function Idef0Studio() {
           </button>
         </div>
         <textarea className="idef0-code" readOnly value={yamlText} />
+        <div className="idef0-export-tabs" role="group" aria-label="Mermaid 方向">
+          <button
+            type="button"
+            className={mermaidDirection === "TD" ? "active" : ""}
+            onClick={() => setMermaidDirection("TD")}
+          >
+            Mermaid 向下
+          </button>
+          <button
+            type="button"
+            className={mermaidDirection === "LR" ? "active" : ""}
+            onClick={() => setMermaidDirection("LR")}
+          >
+            Mermaid 向右
+          </button>
+        </div>
+        <textarea className="idef0-code" readOnly value={mermaidText} />
         <div className="idef0-toolbar-group">
           <Button
             type="button"
@@ -518,9 +547,13 @@ export function Idef0Studio() {
             variant="outline"
             onClick={() => {
               void navigator.clipboard.writeText(
-                "```mermaid\n" + renderDiagramMermaid(model, diagram.node) + "```\n"
+                "```mermaid\n" + mermaidText + "```\n"
               );
-              setNotice("已複製 Mermaid");
+              setNotice(
+                mermaidDirection === "TD"
+                  ? "已複製向下排列的 Mermaid"
+                  : "已複製向右排列的 Mermaid"
+              );
             }}
           >
             複製 Mermaid
