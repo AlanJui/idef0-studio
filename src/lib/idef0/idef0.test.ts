@@ -7,7 +7,11 @@ import { renderDiagramSvg } from "./render-svg";
 import { renderDiagramDot } from "./render-dot";
 import { renderDiagramMermaid } from "./render-mermaid";
 import { layoutDiagram, type LayoutBox, type Point } from "./layout";
-import { decomposeActivity } from "./model";
+import { createBlankModel, decomposeActivity } from "./model";
+import {
+  PLANNING_DOCUMENT_FILENAME,
+  renderPlanningDocument,
+} from "./render-planning-md";
 
 function segmentCrossesBox(start: Point, end: Point, box: LayoutBox): boolean {
   const left = Math.min(start.x, end.x);
@@ -149,4 +153,52 @@ test("可把 A1 再分解成下一層", () => {
   const model = decomposeActivity(loadSampleModel(), "A1", 3);
   assert.equal(model.diagrams.A1.activities.length, 3);
   assert.equal(model.diagrams.A1.activities[0]?.id, "A11");
+});
+
+test("系統企劃書檔名固定為 系統企劃書.md", () => {
+  assert.equal(PLANNING_DOCUMENT_FILENAME, "系統企劃書.md");
+});
+
+test("範例模型可產生繁中系統企劃書，且只使用模型既有內容", () => {
+  const markdown = renderPlanningDocument(loadSampleModel());
+  assert.match(markdown, /^# 閩音詩詞MV産生器 系統企劃書/m);
+  assert.match(markdown, /## 1\. 目的/);
+  assert.match(markdown, /依據Excel之【漢字注音】工作表/);
+  assert.match(markdown, /## 2\. 系統邊界/);
+  assert.match(markdown, /漢字注音工作表（Excel檔案）/);
+  assert.match(markdown, /閩音詩詞MV影片（\.mp4檔案）/);
+  assert.match(markdown, /## 3\. 功能分解/);
+  assert.match(markdown, /A1 製作漢字標音網頁/);
+  assert.match(markdown, /A2 製作閩南話誦讀語音/);
+  assert.match(markdown, /A1 → A2：漢字標音網頁（HTML檔案）/);
+  assert.match(markdown, /## 4\. ICOM 摘要/);
+  assert.match(markdown, /語音合成器（TTS語音合成器）/);
+  assert.match(markdown, /## 5\. 上下層邊界說明/);
+  assert.match(markdown, /依下層活動推得的邊界/);
+  assert.match(markdown, /## 6\. 待釐清的邊界問題/);
+  assert.match(markdown, /字幕合成器、影片合成器、語音合成器/);
+  assert.match(markdown, /## 7\. 模型完整度/);
+  assert.doesNotMatch(markdown, /minnan-voice/);
+  assert.doesNotMatch(markdown, /預算|時程|利害關係人/);
+});
+
+test("空白模型仍可產生企劃書並指出缺漏", () => {
+  const markdown = renderPlanningDocument(createBlankModel("新系統"));
+  assert.match(markdown, /^# 新系統 系統企劃書/m);
+  assert.match(markdown, /模型尚未記載系統目的說明/);
+  assert.match(markdown, /目前尚未分解子功能/);
+  assert.match(markdown, /尚未將系統分解為子功能/);
+  assert.match(markdown, /A-0 尚未列出輸入/);
+  assert.match(markdown, /A-0 尚未列出輸出/);
+  assert.match(markdown, /A-0 尚未列出控制/);
+  assert.match(markdown, /A-0 尚未列出機制/);
+  assert.match(markdown, /目前只有 A-0 黑箱/);
+  assert.doesNotMatch(markdown, /閩音詩詞MV産生器/);
+});
+
+test("再分解後的企劃書會列入下一層活動", () => {
+  const markdown = renderPlanningDocument(decomposeActivity(loadSampleModel(), "A1", 3));
+  assert.match(markdown, /A11 /);
+  assert.match(markdown, /下一層分解：A1/);
+  assert.match(markdown, /### A1 /);
 });
