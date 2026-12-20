@@ -114,8 +114,8 @@ export function verifyDiagramPair(
 
   const derived = deriveBoundary(children);
   compareKind("Input（輸入）", parent.inputs, derived.inputs, issues);
-  compareKind("Control（控制）", parent.controls, derived.controls, issues);
   compareKind("Output（輸出）", parent.outputs, derived.outputs, issues);
+  compareKind("Control（控制）", parent.controls, derived.controls, issues);
   compareKind("Mechanism（機制）", parent.mechanisms, derived.mechanisms, issues);
 
   const produced = derived.produced;

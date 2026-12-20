@@ -23,7 +23,7 @@ import {
 import { renderDiagramSvg } from "@/lib/idef0/render-svg";
 import { loadSampleModel } from "@/lib/idef0/sample";
 import type { Activity, IcomItem, IcomKind, Idef0Model } from "@/lib/idef0/types";
-import { ICOM_LABEL } from "@/lib/idef0/types";
+import { ICOM_LABEL, ICOM_ORDER } from "@/lib/idef0/types";
 import { verifyCurrent } from "@/lib/idef0/verify";
 import {
   dumpAMinus0Yaml,
@@ -33,7 +33,7 @@ import {
 } from "@/lib/idef0/yaml";
 
 const STORAGE_KEY = "idef0-studio-model-v1";
-const ICOM_KINDS: IcomKind[] = ["input", "control", "output", "mechanism"];
+const ICOM_KINDS: IcomKind[] = ICOM_ORDER;
 
 function downloadText(filename: string, text: string, type: string) {
   const blob = new Blob([text], { type });

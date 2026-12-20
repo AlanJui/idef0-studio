@@ -48,6 +48,11 @@ test("A0 圖會排出四個活動方塊，並畫出內部資料流", () => {
   assert.match(svg, /製作漢字標音網頁/);
   assert.match(svg, /閩音詩詞MV影片/);
   assert.match(svg, /漢字標音網頁/);
+  assert.match(svg, /stroke="#9ec9d6"/);
+  assert.match(svg, /stroke="#7dcea0"/);
+  assert.match(svg, /fill="#9ec9d6"/);
+  assert.match(svg, /fill="#e0b86c"/);
+  assert.match(svg, /fill="#7dcea0"/);
 });
 
 test("A-0 圖維持左輸入、右輸出、下機制", () => {
@@ -67,13 +72,19 @@ test("可輸出 Graphviz 四向埠與 Mermaid 語法", () => {
   const dot = renderDiagramDot(model, "A0");
   assert.match(dot, /A1:e -> A2:w/);
   assert.match(dot, /EXT_MECH_0 -> A4:s/);
+  assert.match(dot, /color="#9ec9d6"/);
+  assert.match(dot, /color="#7dcea0"/);
   const mermaid = renderDiagramMermaid(model, "A-0");
   assert.match(mermaid, /flowchart LR/);
   assert.match(mermaid, /漢字注音工作表/);
+  assert.match(mermaid, /stroke:#9ec9d6/);
+  assert.match(mermaid, /stroke:#7dcea0/);
   const downward = renderDiagramMermaid(model, "A0");
   assert.match(downward, /flowchart TD/);
   assert.match(downward, /direction TD/);
   assert.match(downward, /A1 ~~~ A2/);
+  assert.match(downward, /stroke:#9ec9d6/);
+  assert.match(downward, /stroke:#7dcea0/);
   const sideways = renderDiagramMermaid(model, "A0", "LR");
   assert.match(sideways, /flowchart LR/);
 });

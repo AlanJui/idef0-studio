@@ -1,6 +1,6 @@
 import { itemKey, itemLabel } from "./model";
 import { deriveBoundary } from "./verify";
-import type { Idef0Model } from "./types";
+import { ICOM_COLOR, type Idef0Model } from "./types";
 
 function q(value: string): string {
   return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
@@ -18,7 +18,7 @@ export function renderDiagramDot(model: Idef0Model, node: string): string {
     "  ranksep=1.3;",
     '  fontname="Noto Sans CJK TC";',
     '  node [fontname="Noto Sans CJK TC", fontsize=11];',
-    '  edge [fontname="Noto Sans CJK TC", fontsize=9, color="#334155"];',
+    `  edge [fontname="Noto Sans CJK TC", fontsize=9, color="${ICOM_COLOR.input}"];`,
     "",
     "  // 外部邊界節點",
     '  node [shape=plaintext, style="", margin=0.05];',
@@ -27,19 +27,23 @@ export function renderDiagramDot(model: Idef0Model, node: string): string {
   if (node === "A-0" || diagram.activities.length === 1) {
     const activity = diagram.activities[0];
     activity.inputs.forEach((item, index) => {
-      lines.push(`  EXT_IN_${index} [label=${q(itemLabel(item))}];`);
+      lines.push(
+        `  EXT_IN_${index} [label=${q(itemLabel(item))}, fontcolor="${ICOM_COLOR.input}"];`
+      );
     });
     activity.controls.forEach((item, index) => {
       lines.push(
-        `  EXT_CTRL_${index} [label=${q(`[C] ${itemLabel(item)}`)}, fontcolor="#B45309"];`
+        `  EXT_CTRL_${index} [label=${q(`[C] ${itemLabel(item)}`)}, fontcolor="${ICOM_COLOR.control}"];`
       );
     });
     activity.outputs.forEach((item, index) => {
-      lines.push(`  EXT_OUT_${index} [label=${q(itemLabel(item))}];`);
+      lines.push(
+        `  EXT_OUT_${index} [label=${q(itemLabel(item))}, fontcolor="${ICOM_COLOR.output}"];`
+      );
     });
     activity.mechanisms.forEach((item, index) => {
       lines.push(
-        `  EXT_MECH_${index} [label=${q(`[M] ${itemLabel(item)}`)}, fontcolor="#047857"];`
+        `  EXT_MECH_${index} [label=${q(`[M] ${itemLabel(item)}`)}, fontcolor="${ICOM_COLOR.mechanism}"];`
       );
     });
     lines.push("");
@@ -49,16 +53,20 @@ export function renderDiagramDot(model: Idef0Model, node: string): string {
     lines.push(`  A0 [label=${q(`${activity.name}\\n[A0]`)}];`);
     lines.push("");
     activity.inputs.forEach((_, index) => {
-      lines.push(`  EXT_IN_${index} -> A0:w;`);
+      lines.push(`  EXT_IN_${index} -> A0:w [color="${ICOM_COLOR.input}"];`);
     });
     activity.controls.forEach((_, index) => {
-      lines.push(`  EXT_CTRL_${index} -> A0:n [style=dashed, color="#B45309"];`);
+      lines.push(
+        `  EXT_CTRL_${index} -> A0:n [style=dashed, color="${ICOM_COLOR.control}"];`
+      );
     });
     activity.outputs.forEach((_, index) => {
-      lines.push(`  A0:e -> EXT_OUT_${index};`);
+      lines.push(`  A0:e -> EXT_OUT_${index} [color="${ICOM_COLOR.output}"];`);
     });
     activity.mechanisms.forEach((_, index) => {
-      lines.push(`  EXT_MECH_${index} -> A0:s [style=dotted, color="#047857"];`);
+      lines.push(
+        `  EXT_MECH_${index} -> A0:s [style=dotted, color="${ICOM_COLOR.mechanism}"];`
+      );
     });
     lines.push("}");
     lines.push("");
@@ -74,19 +82,23 @@ export function renderDiagramDot(model: Idef0Model, node: string): string {
   }
 
   derived.inputs.forEach((item, index) => {
-    lines.push(`  EXT_IN_${index} [label=${q(itemLabel(item))}];`);
+    lines.push(
+      `  EXT_IN_${index} [label=${q(itemLabel(item))}, fontcolor="${ICOM_COLOR.input}"];`
+    );
   });
   derived.controls.forEach((item, index) => {
     lines.push(
-      `  EXT_CTRL_${index} [label=${q(`[C] ${itemLabel(item)}`)}, fontcolor="#B45309"];`
+      `  EXT_CTRL_${index} [label=${q(`[C] ${itemLabel(item)}`)}, fontcolor="${ICOM_COLOR.control}"];`
     );
   });
   derived.outputs.forEach((item, index) => {
-    lines.push(`  EXT_OUT_${index} [label=${q(itemLabel(item))}];`);
+    lines.push(
+      `  EXT_OUT_${index} [label=${q(itemLabel(item))}, fontcolor="${ICOM_COLOR.output}"];`
+    );
   });
   derived.mechanisms.forEach((item, index) => {
     lines.push(
-      `  EXT_MECH_${index} [label=${q(`[M] ${itemLabel(item)}`)}, fontcolor="#047857"];`
+      `  EXT_MECH_${index} [label=${q(`[M] ${itemLabel(item)}`)}, fontcolor="${ICOM_COLOR.mechanism}"];`
     );
   });
 
@@ -112,10 +124,16 @@ export function renderDiagramDot(model: Idef0Model, node: string): string {
       const key = itemKey(input);
       const src = produced.get(key);
       if (src) {
-        lines.push(`  ${src}:e -> ${activity.id}:w [xlabel=${q(itemLabel(input))}];`);
+        lines.push(
+          `  ${src}:e -> ${activity.id}:w [xlabel=${q(itemLabel(input))}, color="${ICOM_COLOR.input}", fontcolor="${ICOM_COLOR.input}"];`
+        );
       } else {
         const index = inputIndex.get(key);
-        if (index != null) lines.push(`  EXT_IN_${index} -> ${activity.id}:w;`);
+        if (index != null) {
+          lines.push(
+            `  EXT_IN_${index} -> ${activity.id}:w [color="${ICOM_COLOR.input}"];`
+          );
+        }
       }
     }
     for (const control of activity.controls) {
@@ -123,13 +141,13 @@ export function renderDiagramDot(model: Idef0Model, node: string): string {
       const src = produced.get(key);
       if (src) {
         lines.push(
-          `  ${src}:e -> ${activity.id}:n [xlabel=${q(itemLabel(control))}, style=dashed, color="#B45309"];`
+          `  ${src}:e -> ${activity.id}:n [xlabel=${q(itemLabel(control))}, style=dashed, color="${ICOM_COLOR.control}", fontcolor="${ICOM_COLOR.control}"];`
         );
       } else {
         const index = controlIndex.get(key);
         if (index != null) {
           lines.push(
-            `  EXT_CTRL_${index} -> ${activity.id}:n [style=dashed, color="#B45309"];`
+            `  EXT_CTRL_${index} -> ${activity.id}:n [style=dashed, color="${ICOM_COLOR.control}"];`
           );
         }
       }
@@ -138,14 +156,16 @@ export function renderDiagramDot(model: Idef0Model, node: string): string {
       const index = mechIndex.get(itemKey(mech));
       if (index != null) {
         lines.push(
-          `  EXT_MECH_${index} -> ${activity.id}:s [style=dotted, color="#047857"];`
+          `  EXT_MECH_${index} -> ${activity.id}:s [style=dotted, color="${ICOM_COLOR.mechanism}"];`
         );
       }
     }
     for (const output of activity.outputs) {
       const index = outputIndex.get(itemKey(output));
       if (index != null) {
-        lines.push(`  ${activity.id}:e -> EXT_OUT_${index};`);
+        lines.push(
+          `  ${activity.id}:e -> EXT_OUT_${index} [color="${ICOM_COLOR.output}"];`
+        );
       }
     }
   }

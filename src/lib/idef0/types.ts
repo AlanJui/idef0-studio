@@ -36,11 +36,21 @@ export type VerifyIssue = {
   message: string;
 };
 
+export const ICOM_ORDER: IcomKind[] = ["input", "output", "control", "mechanism"];
+
 export const ICOM_LABEL: Record<IcomKind, string> = {
   input: "輸入 Input",
-  control: "控制 Control",
   output: "輸出 Output",
+  control: "控制 Control",
   mechanism: "機制 Mechanism",
+};
+
+/** 與編輯欄欄名相同的用色，圖上 ICOM 線條也用這組顏色。 */
+export const ICOM_COLOR: Record<IcomKind, string> = {
+  input: "#9ec9d6",
+  output: "#9ec9d6",
+  control: "#e0b86c",
+  mechanism: "#7dcea0",
 };
 
 export const ICOM_SHORT: Record<IcomKind, string> = {

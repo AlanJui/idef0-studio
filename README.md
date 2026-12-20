@@ -6,7 +6,8 @@
 
 ## 功能
 
-- 編輯 A-0 黑箱與各層子功能的 Input / Control / Output / Mechanism
+- 編輯 A-0 黑箱與各層子功能；欄位順序為 Input、Output、Control、Mechanism
+- 圖上 ICOM 線條使用與欄名相同的顏色：輸入／輸出 `#9ec9d6`、控制 `#e0b86c`、機制 `#7dcea0`
 - 即時繪製 IDEF0 圖，活動可再分解為下一層
 - 自動檢查上下層 ICOM 邊界是否一致
 - 匯入／匯出 YAML

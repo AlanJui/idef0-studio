@@ -261,7 +261,7 @@ body::before {
 
 .idef0-canvas {
   overflow: auto;
-  background: #f6f1e7;
+  background: #0c1a2b;
   border-radius: var(--radius);
   min-height: 280px;
 }
@@ -321,8 +321,8 @@ body::before {
 }
 
 .idef0-icom-input strong { color: #9ec9d6; }
-.idef0-icom-control strong { color: #e0b86c; }
 .idef0-icom-output strong { color: #9ec9d6; }
+.idef0-icom-control strong { color: #e0b86c; }
 .idef0-icom-mechanism strong { color: #7dcea0; }
 
 .idef0-icom-row {
