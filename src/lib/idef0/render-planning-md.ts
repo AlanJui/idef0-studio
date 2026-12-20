@@ -185,8 +185,8 @@ function mermaidAppendix(model: Idef0Model): string[] {
       lines.push("");
       continue;
     }
-    const mermaid = renderDiagramMermaid(model, node).trimEnd();
-    if (!mermaid || mermaid === "flowchart LR" || mermaid === "flowchart TD") {
+    const mermaid = renderDiagramMermaid(model, node, "LR").trimEnd();
+    if (!mermaid || mermaid === "flowchart TB") {
       lines.push(`圖 ${node} 無法以 Mermaid 表示。`);
       lines.push("");
       continue;

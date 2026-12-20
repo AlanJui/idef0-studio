@@ -125,18 +125,41 @@ test("可輸出 Graphviz 四向埠與 Mermaid 語法", () => {
   assert.match(dot, /color="#9ec9d6"/);
   assert.match(dot, /color="#7dcea0"/);
   const mermaid = renderDiagramMermaid(model, "A-0");
-  assert.match(mermaid, /flowchart LR/);
+  assert.match(mermaid, /flowchart TB/);
+  assert.match(mermaid, /direction LR/);
   assert.match(mermaid, /漢字注音工作表/);
+  assert.match(mermaid, /M0 -\.-> core/);
+  assert.match(mermaid, /core ~~~ M0/);
   assert.match(mermaid, /stroke:#9ec9d6/);
   assert.match(mermaid, /stroke:#7dcea0/);
-  const downward = renderDiagramMermaid(model, "A0");
-  assert.match(downward, /flowchart TD/);
+  const downward = renderDiagramMermaid(model, "A0", "TD");
+  assert.match(downward, /flowchart TB/);
   assert.match(downward, /direction TD/);
   assert.match(downward, /A1 ~~~ A2/);
+  assert.match(downward, /M0 -\.-> core/);
   assert.match(downward, /stroke:#9ec9d6/);
   assert.match(downward, /stroke:#7dcea0/);
   const sideways = renderDiagramMermaid(model, "A0", "LR");
-  assert.match(sideways, /flowchart LR/);
+  assert.match(sideways, /flowchart TB/);
+  assert.match(sideways, /direction LR/);
+});
+
+test("Mermaid 控制由上而下、機制由下而上進入活動核心", () => {
+  const model = loadSampleModel();
+  model.diagrams["A-0"].activities[0]?.controls.push({
+    name: "製作規範",
+    type: "文件",
+  });
+  const context = renderDiagramMermaid(model, "A-0");
+  assert.match(context, /C0\["C 製作規範（文件）"\]/);
+  assert.match(context, /C0 -\.-> core/);
+  assert.match(context, /M0 -\.-> core/);
+  assert.doesNotMatch(context, /C0 -\.-> A0/);
+  assert.doesNotMatch(context, /M0 -\.-> A0/);
+  const downward = renderDiagramMermaid(model, "A0", "TD");
+  assert.match(downward, /flowchart TB/);
+  assert.match(downward, /direction TD/);
+  assert.match(downward, /M0 -\.-> core/);
 });
 
 test("YAML 匯出後可再匯入", () => {
@@ -180,8 +203,9 @@ test("範例模型可產生繁中系統企劃書，且只使用模型既有內�
   assert.match(markdown, /## 7\. 模型完整度/);
   assert.match(markdown, /## 附錄/);
   assert.match(markdown, /```mermaid/);
-  assert.match(markdown, /flowchart LR/);
-  assert.match(markdown, /flowchart TD/);
+  assert.match(markdown, /flowchart TB/);
+  assert.match(markdown, /direction LR/);
+  assert.match(markdown, /M0 -\.-> core/);
   assert.match(markdown, /漢字注音工作表/);
   assert.match(markdown, /製作漢字標音網頁/);
   assert.doesNotMatch(markdown, /minnan-voice/);
