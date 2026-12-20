@@ -128,18 +128,30 @@ test("可輸出 Graphviz 四向埠與 Mermaid 語法", () => {
   assert.match(mermaid, /flowchart TB/);
   assert.match(mermaid, /direction LR/);
   assert.match(mermaid, /漢字注音工作表/);
-  assert.match(mermaid, /M0 -\.-> core/);
-  assert.match(mermaid, /core ~~~ M0/);
+  assert.match(mermaid, /subgraph row\[" "\]/);
+  assert.match(mermaid, /subgraph core\[" "\]/);
+  assert.match(mermaid, /M0 -\.-> row/);
+  assert.match(mermaid, /row ~~~ M0/);
+  assert.doesNotMatch(mermaid, /M0 -\.-> core/);
+  const contextCore = mermaid.slice(
+    mermaid.indexOf('subgraph core[" "]'),
+    mermaid.indexOf("    end")
+  );
+  assert.match(contextCore, /A0\[/);
+  assert.doesNotMatch(contextCore, /I0\[/);
+  assert.doesNotMatch(contextCore, /O0\[/);
   assert.match(mermaid, /stroke:#9ec9d6/);
   assert.match(mermaid, /stroke:#7dcea0/);
   const downward = renderDiagramMermaid(model, "A0");
   assert.match(downward, /flowchart TB/);
-  assert.match(downward, /direction LR/);
+  assert.match(downward, /direction TB/);
   assert.match(downward, /A1 ~~~ A2/);
   assert.match(downward, /I0 --> A1/);
   assert.match(downward, /A4 --> O0/);
   assert.match(downward, /M0 -\.-> A4/);
+  assert.match(downward, /subgraph rowM0\[" "\]/);
   assert.doesNotMatch(downward, /M0 -\.-> core/);
+  assert.doesNotMatch(downward, /subgraph rowA4/);
   assert.match(downward, /stroke:#9ec9d6/);
   assert.match(downward, /stroke:#7dcea0/);
   const sideways = renderDiagramMermaid(model, "A0", "LR");
@@ -162,17 +174,18 @@ test("A-0 由左至右且機制在下，A0 由上至下且機制在左", () => {
   assert.match(context, /flowchart TB/);
   assert.match(context, /direction LR/);
   assert.match(context, /C0\["C 製作規範（文件）"\]/);
-  assert.match(context, /C0 -\.-> core/);
-  assert.match(context, /core ~~~ M0/);
-  assert.match(context, /M0 -\.-> core/);
+  assert.match(context, /C0 -\.-> row/);
+  assert.match(context, /row ~~~ M0/);
+  assert.match(context, /M0 -\.-> row/);
   const child = renderDiagramMermaid(model, "A0");
   assert.match(child, /flowchart TB/);
-  assert.match(child, /direction LR/);
+  assert.match(child, /direction TB/);
   assert.match(child, /C0\["C 製作規範（文件）"\]/);
   assert.match(child, /C0 -\.-> A1/);
   assert.match(child, /M0 -\.-> A4/);
   assert.doesNotMatch(child, /M0 -\.-> core/);
   assert.doesNotMatch(child, /C0 -\.-> core/);
+  assert.doesNotMatch(child, /subgraph rowA4/);
 });
 
 test("A0 圖把各活動的機制、控制、輸入與輸出畫到該活動", () => {
@@ -238,8 +251,10 @@ test("範例模型可產生繁中系統企劃書，且只使用模型既有內�
   assert.match(markdown, /```mermaid/);
   assert.match(markdown, /flowchart TB/);
   assert.match(markdown, /direction LR/);
-  assert.match(markdown, /M0 -\.-> core/);
+  assert.match(markdown, /direction TB/);
+  assert.match(markdown, /M0 -\.-> row/);
   assert.match(markdown, /M0 -\.-> A4/);
+  assert.doesNotMatch(markdown, /M0 -\.-> core/);
   assert.match(markdown, /漢字注音工作表/);
   assert.match(markdown, /製作漢字標音網頁/);
   assert.doesNotMatch(markdown, /minnan-voice/);

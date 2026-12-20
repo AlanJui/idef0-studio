@@ -60,25 +60,6 @@ function ownersByKey(
   return owners;
 }
 
-function localKeys(
-  activity: Activity,
-  pick: (activity: Activity) => IcomItem[],
-  owners: Map<string, string[]>,
-  allowed?: Set<string>
-): string[] {
-  const keys: string[] = [];
-  const seen = new Set<string>();
-  for (const item of pick(activity)) {
-    const key = itemKey(item);
-    if (!key || seen.has(key)) continue;
-    if (allowed && !allowed.has(key)) continue;
-    if ((owners.get(key) ?? []).length !== 1) continue;
-    seen.add(key);
-    keys.push(key);
-  }
-  return keys;
-}
-
 function appendContextCore(
   sink: LinkSink,
   activity: Activity | undefined,
@@ -102,6 +83,49 @@ function appendContextCore(
   outputs.forEach((_, index) => {
     addLink(sink, `    A0 --> ${nid("O", index)}`, "output");
   });
+  sink.lines.push("  end");
+}
+
+function appendContextBoundary(
+  sink: LinkSink,
+  activity: Activity | undefined,
+  inputs: IcomItem[],
+  outputs: IcomItem[]
+): void {
+  const name = activity?.name ?? "";
+  sink.lines.push('  subgraph row[" "]');
+  sink.lines.push("    direction LR");
+  inputs.forEach((item, index) => {
+    sink.lines.push(`    ${nid("I", index)}["I ${mmd(itemLabel(item))}"]`);
+  });
+  sink.lines.push('    subgraph core[" "]');
+  sink.lines.push(`      A0["A0 ${mmd(name)}"]`);
+  sink.lines.push("    end");
+  outputs.forEach((item, index) => {
+    sink.lines.push(`    ${nid("O", index)}["O ${mmd(itemLabel(item))}"]`);
+  });
+  inputs.forEach((_, index) => {
+    addLink(sink, `    ${nid("I", index)} --> A0`, "input");
+  });
+  outputs.forEach((_, index) => {
+    addLink(sink, `    A0 --> ${nid("O", index)}`, "output");
+  });
+  sink.lines.push("  end");
+}
+
+function appendSideNode(
+  sink: LinkSink,
+  id: string,
+  label: string,
+  owners: string[],
+  kind: IcomKind
+): void {
+  sink.lines.push(`  subgraph row${id}[" "]`);
+  sink.lines.push("    direction LR");
+  sink.lines.push(`    ${id}["${label}"]`);
+  for (const owner of owners) {
+    addLink(sink, `    ${id} -.-> ${owner}`, kind);
+  }
   sink.lines.push("  end");
 }
 
@@ -158,90 +182,57 @@ function appendDownwardDecomposition(
   outputs: IcomItem[],
   mechanisms: IcomItem[]
 ): void {
-  const mechanismIndex = new Map(mechanisms.map((item, index) => [itemKey(item), index]));
-  const controlIndex = new Map(controls.map((item, index) => [itemKey(item), index]));
   const mechanismOwners = ownersByKey(activities, (activity) => activity.mechanisms);
   const controlOwners = ownersByKey(activities, (activity) => activity.controls);
   const boundaryControls = new Set(controls.map(itemKey).filter(Boolean));
-  const placedMechanisms = new Set<string>();
-  const placedControls = new Set<string>();
+  const sideRows: string[] = [];
 
   sink.lines.push("flowchart TB");
+  sink.lines.push('  subgraph core[" "]');
+  sink.lines.push("    direction TB");
   inputs.forEach((item, index) => {
-    sink.lines.push(`  ${nid("I", index)}["I ${mmd(itemLabel(item))}"]`);
+    sink.lines.push(`    ${nid("I", index)}["I ${mmd(itemLabel(item))}"]`);
   });
-
   for (const child of activities) {
-    const localMechanisms = localKeys(
-      child,
-      (activity) => activity.mechanisms,
-      mechanismOwners
-    );
-    const localControls = localKeys(
-      child,
-      (activity) => activity.controls,
-      controlOwners,
-      boundaryControls
-    );
-    const activityLine = `    ${child.id}["${child.number}. ${mmd(child.name)}"]`;
-    if (localMechanisms.length === 0 && localControls.length === 0) {
-      sink.lines.push(`  ${child.id}["${child.number}. ${mmd(child.name)}"]`);
-      continue;
-    }
-
-    sink.lines.push(`  subgraph row${child.id}[" "]`);
-    sink.lines.push("    direction LR");
-    for (const key of localMechanisms) {
-      const index = mechanismIndex.get(key);
-      if (index == null) continue;
-      sink.lines.push(`    ${nid("M", index)}["M ${mmd(itemLabel(mechanisms[index]))}"]`);
-      placedMechanisms.add(key);
-    }
-    sink.lines.push(activityLine);
-    for (const key of localControls) {
-      const index = controlIndex.get(key);
-      if (index == null) continue;
-      sink.lines.push(`    ${nid("C", index)}["C ${mmd(itemLabel(controls[index]))}"]`);
-      placedControls.add(key);
-    }
-    for (const key of localMechanisms) {
-      const index = mechanismIndex.get(key);
-      if (index == null) continue;
-      addLink(sink, `    ${nid("M", index)} -.-> ${child.id}`, "mechanism");
-    }
-    for (const key of localControls) {
-      const index = controlIndex.get(key);
-      if (index == null) continue;
-      addLink(sink, `    ${nid("C", index)} -.-> ${child.id}`, "control");
-    }
-    sink.lines.push("  end");
+    sink.lines.push(`    ${child.id}["${child.number}. ${mmd(child.name)}"]`);
   }
-
   outputs.forEach((item, index) => {
-    sink.lines.push(`  ${nid("O", index)}["O ${mmd(itemLabel(item))}"]`);
+    sink.lines.push(`    ${nid("O", index)}["O ${mmd(itemLabel(item))}"]`);
   });
-
   for (let i = 0; i < activities.length - 1; i += 1) {
-    addLink(sink, `  ${activities[i].id} ~~~ ${activities[i + 1].id}`, null);
+    addLink(sink, `    ${activities[i].id} ~~~ ${activities[i + 1].id}`, null);
   }
-  appendActivityFlows(sink, activities, inputs, outputs, "  ");
+  appendActivityFlows(sink, activities, inputs, outputs, "    ");
+  sink.lines.push("  end");
 
   mechanisms.forEach((item, index) => {
     const key = itemKey(item);
-    if (!key || placedMechanisms.has(key)) return;
-    sink.lines.push(`  ${nid("M", index)}["M ${mmd(itemLabel(item))}"]`);
-    for (const owner of mechanismOwners.get(key) ?? []) {
-      addLink(sink, `  ${nid("M", index)} -.-> ${owner}`, "mechanism");
-    }
+    const id = nid("M", index);
+    appendSideNode(
+      sink,
+      id,
+      `M ${mmd(itemLabel(item))}`,
+      key ? (mechanismOwners.get(key) ?? []) : [],
+      "mechanism"
+    );
+    sideRows.push(`row${id}`);
   });
   controls.forEach((item, index) => {
     const key = itemKey(item);
-    if (!key || placedControls.has(key)) return;
-    sink.lines.push(`  ${nid("C", index)}["C ${mmd(itemLabel(item))}"]`);
-    for (const owner of controlOwners.get(key) ?? []) {
-      addLink(sink, `  ${nid("C", index)} -.-> ${owner}`, "control");
-    }
+    if (!key || !boundaryControls.has(key)) return;
+    const id = nid("C", index);
+    appendSideNode(
+      sink,
+      id,
+      `C ${mmd(itemLabel(item))}`,
+      controlOwners.get(key) ?? [],
+      "control"
+    );
+    sideRows.push(`row${id}`);
   });
+  for (const row of sideRows) {
+    sink.lines.push(`  style ${row} fill:none,stroke:none`);
+  }
 }
 
 function appendSidewaysDecomposition(
@@ -334,19 +325,20 @@ export function renderDiagramMermaid(
       controls.forEach((item, index) => {
         sink.lines.push(`  ${nid("C", index)}["C ${mmd(itemLabel(item))}"]`);
       });
-      appendContextCore(sink, activity, inputs, outputs, "LR");
+      appendContextBoundary(sink, activity, inputs, outputs);
       mechanisms.forEach((item, index) => {
         sink.lines.push(`  ${nid("M", index)}["M ${mmd(itemLabel(item))}"]`);
       });
       mechanisms.forEach((_, index) => {
-        addLink(sink, `  core ~~~ ${nid("M", index)}`, null);
+        addLink(sink, `  row ~~~ ${nid("M", index)}`, null);
       });
       controls.forEach((_, index) => {
-        addLink(sink, `  ${nid("C", index)} -.-> core`, "control");
+        addLink(sink, `  ${nid("C", index)} -.-> row`, "control");
       });
       mechanisms.forEach((_, index) => {
-        addLink(sink, `  ${nid("M", index)} -.-> core`, "mechanism");
+        addLink(sink, `  ${nid("M", index)} -.-> row`, "mechanism");
       });
+      sink.lines.push("  style row fill:none,stroke:none");
     }
   } else if (dir === "TD") {
     appendDownwardDecomposition(
