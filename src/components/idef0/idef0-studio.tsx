@@ -39,6 +39,7 @@ import {
 import { layoutDiagram } from "@/lib/idef0/layout";
 import { renderDiagramSvg } from "@/lib/idef0/render-svg";
 import { loadSampleModel } from "@/lib/idef0/sample";
+import { interpretViewportWheel } from "@/lib/idef0/viewport-wheel";
 import type {
   Activity,
   IcomItem,
@@ -326,11 +327,25 @@ export function Idef0Studio() {
       mode: "width" | "page" | null,
     ) => {
       const clamped = Math.max(0.12, Math.min(6, scale));
+      viewScaleRef.current = clamped;
+      panRef.current = nextPan;
       setViewScale(clamped);
       setPan(nextPan);
       setFitMode(mode);
     },
     [],
+  );
+
+  const panBy = useCallback(
+    (dx: number, dy: number) => {
+      const currentPan = panRef.current;
+      applyView(
+        viewScaleRef.current,
+        { x: currentPan.x + dx, y: currentPan.y + dy },
+        null,
+      );
+    },
+    [applyView],
   );
 
   const fitWidth = useCallback(() => {
@@ -415,20 +430,24 @@ export function Idef0Studio() {
     observer.observe(paper);
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
-      const rect = paper.getBoundingClientRect();
-      const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
-      zoomAt(
-        viewScaleRef.current * factor,
-        event.clientX - rect.left,
-        event.clientY - rect.top,
-      );
+      const action = interpretViewportWheel(event);
+      if (action.type === "zoom") {
+        const rect = paper.getBoundingClientRect();
+        zoomAt(
+          viewScaleRef.current * action.factor,
+          event.clientX - rect.left,
+          event.clientY - rect.top,
+        );
+        return;
+      }
+      panBy(action.dx, action.dy);
     };
     paper.addEventListener("wheel", onWheel, { passive: false });
     return () => {
       observer.disconnect();
       paper.removeEventListener("wheel", onWheel);
     };
-  }, [fitPage, fitWidth, zoomAt]);
+  }, [fitPage, fitWidth, panBy, zoomAt]);
 
   function guardDirty(): boolean {
     if (!dirtyRef.current) return true;
@@ -1470,6 +1489,10 @@ export function Idef0Studio() {
                   會下載本層 .dot，繪圖規則與企劃書附錄相同。Markdown + SVG
                   會在目錄建立本層 .md 並將圖存入 imgs，圖檔路徑相對於
                   .md。若使用 ZIP，請先解壓縮。
+                </li>
+                <li>
+                  圖面滾輪：一般滾輪上下捲動，Shift
+                  加滾輪左右捲動，Ctrl 加滾輪縮放（向前放大、向後縮小）。拖曳仍可平移圖面。工具列的適頁、適寬、＋、− 維持不變。
                 </li>
               </ol>
               <small>IDEF0 工作臺 · 依 1.4 參考介面修訂</small>
