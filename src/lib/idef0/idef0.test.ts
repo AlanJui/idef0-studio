@@ -16,6 +16,11 @@ import {
   PLANNING_DOCUMENT_FILENAME,
   renderPlanningDocument,
 } from "./render-planning-md";
+import {
+  PLANNING_TEMPLATE2_FILENAME,
+  planningTemplate2Files,
+  renderPlanningTemplate2,
+} from "./render-planning-md-v2";
 
 function segmentCrossesBox(start: Point, end: Point, box: LayoutBox): boolean {
   const left = Math.min(start.x, end.x);
@@ -368,4 +373,55 @@ test("有附註時企劃書會列入附註，且仍保留 Graphviz 附錄", () =
   assert.match(markdown, /## 附錄/);
   assert.match(markdown, /以下 IDEF0 塑模圖，由 Graphviz 繪製而成。/);
   assert.equal(PLANNING_DOCUMENT_FILENAME, "系統企劃書.md");
+});
+
+test("範本二依上傳企劃書範本產生表格、圖檔與檢核清單", () => {
+  const model = loadSampleModel();
+  const markdown = renderPlanningTemplate2(model, { date: new Date(2026, 11, 21) });
+  assert.equal(PLANNING_TEMPLATE2_FILENAME, "系統企劃書.md");
+  assert.match(markdown, /^# 《閩音詩詞MV産生器》系統企劃書/m);
+  assert.match(markdown, /編製日期　2026-12-21/);
+  assert.match(markdown, /## 1\. 企劃摘要/);
+  assert.match(markdown, /系統接收「漢字注音工作表」，交付「閩音詩詞MV影片」。/);
+  assert.match(markdown, /第一層包含 4 項作業。全案共 4 項子功能，其中 4 項尚未再分解。/);
+  assert.match(markdown, /!\[A-0 系統黑箱\]\(\.\/imgs\/a-0\.svg\)/);
+  assert.match(markdown, /\| I1 \| 輸入 \| 漢字注音工作表 \| Excel檔案 \|/);
+  assert.match(markdown, /\| — \| 控制 \| 未列出 \| — \|/);
+  assert.match(markdown, /## 3\. 功能架構與資訊流/);
+  assert.match(markdown, /!\[A0 功能分解圖\]\(\.\/imgs\/a0\.svg\)/);
+  assert.match(markdown, /\| A1 \| 漢字標音網頁 \| HTML檔案 \| A2 \| 輸入 \|/);
+  assert.match(markdown, /#### A4　製作閩音詩詞MV影片/);
+  assert.match(markdown, /\*\*執行階段與時程\*\*　待確認/);
+  assert.match(markdown, /- \[ \] O1　確認A4能產出「閩音詩詞MV影片」，並核對交付格式為 \.mp4檔案。/);
+  assert.match(markdown, /- \[ \] A0　未分配 M 機制 · 影片合成器/);
+  assert.doesNotMatch(markdown, /```dot/);
+  assert.doesNotMatch(markdown, /## 附錄/);
+
+  const files = planningTemplate2Files(model, { date: new Date(2026, 11, 21) });
+  assert.equal(files[0]?.[0], "系統企劃書.md");
+  assert.equal(files[1]?.[0], "imgs/a-0.svg");
+  assert.equal(files[2]?.[0], "imgs/a0.svg");
+  assert.match(files[1]?.[1] ?? "", /fill="white"/);
+  assert.match(files[1]?.[1] ?? "", /I1  漢字注音工作表 \(Excel檔案\)/);
+  assert.match(files[2]?.[1] ?? "", /漢字標音網頁 \(HTML檔案\)/);
+  assert.match(files[2]?.[1] ?? "", /class="jump"/);
+});
+
+test("範本二在空白模型仍可產生企劃書", () => {
+  const markdown = renderPlanningTemplate2(createBlankModel("新系統"), {
+    date: new Date(2026, 11, 21),
+  });
+  assert.match(markdown, /^# 《新系統》系統企劃書/m);
+  assert.match(markdown, /目前已建立系統黑箱，尚未分解作業。/);
+  assert.match(markdown, /尚無子圖。/);
+  assert.match(markdown, /尚未定義系統輸出，請先確認交付項目。/);
+});
+
+test("範本二會列入再分解的子圖", () => {
+  const markdown = renderPlanningTemplate2(decomposeActivity(loadSampleModel(), "A1", 3), {
+    date: new Date(2026, 11, 21),
+  });
+  assert.match(markdown, /### A1　製作漢字標音網頁/);
+  assert.match(markdown, /!\[A1 功能分解圖\]\(\.\/imgs\/a1\.svg\)/);
+  assert.match(markdown, /A11/);
 });

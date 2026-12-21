@@ -29,6 +29,10 @@ html, body {
 .wb-logo { color: #66dfca; font: bold 21px monospace; }
 .wb-status { margin-right: auto; font-size: 12px; color: #b3dbdb; }
 .folder-btn { max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plan-template { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.wb-header .plan-template { color: #d7e6ef; }
+.wb-header .plan-template select { color: white; background: #234359; border-color: #436073; }
+.wb-modal .plan-template { margin: 8px 0 12px; }
 
 button, select, input, textarea {
   font: inherit;

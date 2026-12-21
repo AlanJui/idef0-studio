@@ -42,6 +42,10 @@ import {
   PLANNING_DOCUMENT_FILENAME,
   renderPlanningDocument,
 } from "@/lib/idef0/render-planning-md";
+import {
+  PLANNING_TEMPLATE2_ZIP,
+  planningTemplate2Files,
+} from "@/lib/idef0/render-planning-md-v2";
 import { layoutDiagram } from "@/lib/idef0/layout";
 import { renderDiagramSvg } from "@/lib/idef0/render-svg";
 import { loadSampleModel } from "@/lib/idef0/sample";
@@ -192,6 +196,7 @@ export function Idef0Studio() {
   const [plan, setPlan] = useState<ProposalMeta>({});
   const [planStatus, setPlanStatus] = useState("");
   const [planText, setPlanText] = useState("");
+  const [planTemplate, setPlanTemplate] = useState<"1" | "2">("1");
   const [focusField, setFocusField] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   const paperRef = useRef<HTMLDivElement>(null);
@@ -646,6 +651,12 @@ export function Idef0Studio() {
   }
 
   function planningFiles(): [string, string][] {
+    if (planTemplate === "2") {
+      return planningTemplate2Files(
+        { ...model, proposal: plan },
+        { proposal: plan }
+      );
+    }
     const markdown = renderPlanningDocument({ ...model, proposal: plan });
     const pics = listDiagramNodes(model).map((item) => [
       `imgs/${layerBaseName(item)}.svg`,
@@ -691,7 +702,7 @@ export function Idef0Studio() {
         }
       }
       if (await putFiles(dir, files)) {
-        setPlanStatus(`已寫入 ${dir.name} ／ ${PLANNING_DOCUMENT_FILENAME} 及 ${files.length - 1} 張 SVG。`);
+        setPlanStatus(`已寫入 ${dir.name} ／ ${files[0][0]} 及 ${files.length - 1} 張 SVG。`);
       } else {
         setPlanStatus("已取消覆寫。");
       }
@@ -703,6 +714,11 @@ export function Idef0Studio() {
 
   function downloadPlanning() {
     if (!guardDirty()) return;
+    if (planTemplate === "2") {
+      downloadBlob(PLANNING_TEMPLATE2_ZIP, makeZip(planningTemplate2Files(model)));
+      setStatus(`已下載 ${PLANNING_TEMPLATE2_ZIP}`);
+      return;
+    }
     downloadBlob(
       PLANNING_DOCUMENT_FILENAME,
       renderPlanningDocument(model),
@@ -814,6 +830,17 @@ export function Idef0Studio() {
           if (!guardDirty()) return;
           void deliver([["專案.yaml", dumpProjectYaml(model)]]);
         }}>儲存專案</button>
+        <label className="plan-template">
+          文件範本
+          <select
+            aria-label="文件範本"
+            value={planTemplate}
+            onChange={(event) => setPlanTemplate(event.target.value === "2" ? "2" : "1")}
+          >
+            <option value="1">範本一</option>
+            <option value="2">範本二</option>
+          </select>
+        </label>
         <button type="button" className="go" onClick={downloadPlanning}>匯出企統企劃書</button>
         <button
           type="button"
@@ -1143,7 +1170,7 @@ export function Idef0Studio() {
                 <li>同層輸出與其他功能的輸入或控制同名即連線。型別不同會提醒。外部輸出若也供內部使用，請在上層明列。多個來源請用不同名稱區分。</li>
                 <li>範例中選 A2，分配語音合成器。A3 分配字幕合成器，A4 分配影片合成器。試在 A2 加入控制「語速」，再按「補入上層」。</li>
                 <li>儲存專案可保留所有層次。匯入時選完整專案，或同選 a-0.yaml 和 a0.yaml。單選 process 檔會掛在選取的功能下。本層 YAML 僅匯出一層。編號按排列重建，註解、額外欄位與原排版不保留。</li>
-                <li>請使用可信任的簡單 YAML。自動暫存依瀏覽器而定，關閉前請另存。圓點是分流，弧線代表跨線不相接。I、C、O、M 編號依上層排列，問號表示上層未列。密集標籤或回饋線可能交疊，可查介面清單。按「匯出企統企劃書」可下載「系統企劃書.md」，內含 Graphviz 附錄。按「製作《系統企劃書》」可預覽、下載 ZIP 或寫入工作目錄。按「設定工作目錄」選取資料夾。Graphviz 會下載本層 .dot，繪圖規則與企劃書附錄相同。Markdown + SVG 會在目錄建立本層 .md 並將圖存入 imgs，圖檔路徑相對於 .md。若使用 ZIP，請先解壓縮。</li>
+                <li>請使用可信任的簡單 YAML。自動暫存依瀏覽器而定，關閉前請另存。圓點是分流，弧線代表跨線不相接。I、C、O、M 編號依上層排列，問號表示上層未列。密集標籤或回饋線可能交疊，可查介面清單。先選「文件範本」：範本一下載「系統企劃書.md」，內含 Graphviz 附錄；範本二下載「系統企劃書.zip」，內含表格、檢核清單與 imgs 圖檔。按「製作《系統企劃書》」可預覽、下載 ZIP 或寫入工作目錄。按「設定工作目錄」選取資料夾。Graphviz 會下載本層 .dot，繪圖規則與企劃書附錄相同。Markdown + SVG 會在目錄建立本層 .md 並將圖存入 imgs，圖檔路徑相對於 .md。若使用 ZIP，請先解壓縮。</li>
               </ol>
               <small>IDEF0 工作臺 · 依 1.4 參考介面修訂</small>
             </>
@@ -1167,7 +1194,18 @@ export function Idef0Studio() {
           {modal === "proposal" ? (
             <>
               <h2>製作《系統企劃書》</h2>
-              <p>彙整整個專案。一鍵匯出仍使用「匯出企統企劃書」，檔名為「系統企劃書.md」，並保留 Graphviz 附錄。此處可預覽原文、下載含圖 ZIP，或寫入工作目錄。</p>
+              <p>彙整整個專案。請先選擇文件範本。範本一維持「系統企劃書.md」與 Graphviz 附錄；範本二依上傳範本產生表格、檢核清單與 imgs 圖檔。此處可預覽原文、下載含圖 ZIP，或寫入工作目錄。</p>
+              <label className="plan-template">
+                文件範本
+                <select
+                  aria-label="製作企劃書文件範本"
+                  value={planTemplate}
+                  onChange={(event) => setPlanTemplate(event.target.value === "2" ? "2" : "1")}
+                >
+                  <option value="1">範本一（Graphviz 附錄）</option>
+                  <option value="2">範本二（表格與圖檔）</option>
+                </select>
+              </label>
               <details>
                 <summary>補充企劃資料（選填）</summary>
                 <p>產生時一併記入目前模型。若要保留，請另按「儲存專案」。</p>
