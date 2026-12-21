@@ -6,6 +6,7 @@ import { verifyCurrent, verifyModel } from "./verify";
 import { renderDiagramSvg } from "./render-svg";
 import { renderDiagramDot } from "./render-dot";
 import { renderPlanningDot } from "./render-planning-dot";
+import { layerGraphviz } from "./layer-export";
 import { renderDiagramMermaid } from "./render-mermaid";
 import { layoutDiagram, type LayoutBox, type Point } from "./layout";
 import { createBlankModel, decomposeActivity, modelToProject, projectToModel } from "./model";
@@ -230,6 +231,14 @@ test("可把 A1 再分解成下一層", () => {
   const model = decomposeActivity(loadSampleModel(), "A1", 3);
   assert.equal(model.diagrams.A1.activities.length, 3);
   assert.equal(model.diagrams.A1.activities[0]?.id, "A11");
+});
+
+test("本層 Graphviz 匯出沿用企劃書繪圖", () => {
+  const model = loadSampleModel();
+  assert.equal(layerGraphviz(model, "A-0"), renderPlanningDot(model, "A-0"));
+  assert.equal(layerGraphviz(model, "A0"), renderPlanningDot(model, "A0"));
+  assert.match(layerGraphviz(model, "A-0"), /I: 漢字注音工作表/);
+  assert.match(layerGraphviz(model, "A0"), /M0:e -> A4:w/);
 });
 
 test("企劃書 Graphviz 只把活動畫進方框，並用冒號標示 ICOM", () => {

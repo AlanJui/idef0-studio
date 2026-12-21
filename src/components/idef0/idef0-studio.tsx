@@ -22,6 +22,7 @@ import {
   currentLayerFiles,
   layerBaseName,
   layerDot,
+  layerGraphviz,
   layerInterfaceMarkdown,
   layerYaml,
 } from "@/lib/idef0/layer-export";
@@ -589,6 +590,10 @@ export function Idef0Studio() {
       }
       if (exportFormat === "DOT") {
         await deliver([[`${base}.dot`, layerDot(model, diagram.node)]]);
+        return;
+      }
+      if (exportFormat === "Graphviz") {
+        await deliver([[`${base}.dot`, layerGraphviz(model, diagram.node)]]);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "匯出失敗");
@@ -906,6 +911,7 @@ export function Idef0Studio() {
               <option>SVG</option>
               <option>PNG</option>
               <option>DOT</option>
+              <option>Graphviz</option>
               <option value="Markdown">Markdown + SVG</option>
               <option value="zip">Markdown + SVG（ZIP）</option>
               <option>本層 YAML</option>
@@ -1164,7 +1170,7 @@ export function Idef0Studio() {
                 <li>同層輸出與其他功能的輸入或控制同名即連線。型別不同會提醒。外部輸出若也供內部使用，請在上層明列。多個來源請用不同名稱區分。</li>
                 <li>範例中選 A2，分配語音合成器。A3 分配字幕合成器，A4 分配影片合成器。試在 A2 加入控制「語速」，再按「補入上層」。</li>
                 <li>儲存專案可保留所有層次。匯入時選完整專案，或同選 a-0.yaml 和 a0.yaml。單選 process 檔會掛在選取的功能下。本層 YAML 僅匯出一層。編號按排列重建，註解、額外欄位與原排版不保留。</li>
-                <li>請使用可信任的簡單 YAML。自動暫存依瀏覽器而定，關閉前請另存。圓點是分流，弧線代表跨線不相接。I、C、O、M 編號依上層排列，問號表示上層未列。密集標籤或回饋線可能交疊，可查介面清單。先選「文件範本」：範本一下載「系統企劃書.md」，內含 Graphviz 附錄；範本二下載「系統企劃書.zip」，內含表格、檢核清單與 imgs 圖檔。按「製作《系統企劃書》」可預覽、下載 ZIP 或寫入工作目錄。按「設定工作目錄」選取資料夾。Markdown + SVG 會在目錄建立本層 .md 並將圖存入 imgs，圖檔路徑相對於 .md。若使用 ZIP，請先解壓縮。</li>
+                <li>請使用可信任的簡單 YAML。自動暫存依瀏覽器而定，關閉前請另存。圓點是分流，弧線代表跨線不相接。I、C、O、M 編號依上層排列，問號表示上層未列。密集標籤或回饋線可能交疊，可查介面清單。先選「文件範本」：範本一下載「系統企劃書.md」，內含 Graphviz 附錄；範本二下載「系統企劃書.zip」，內含表格、檢核清單與 imgs 圖檔。按「製作《系統企劃書》」可預覽、下載 ZIP 或寫入工作目錄。按「設定工作目錄」選取資料夾。Graphviz 會下載本層 .dot，繪圖規則與企劃書附錄相同。Markdown + SVG 會在目錄建立本層 .md 並將圖存入 imgs，圖檔路徑相對於 .md。若使用 ZIP，請先解壓縮。</li>
               </ol>
               <small>IDEF0 工作臺 · 依 1.4 參考介面修訂</small>
             </>
