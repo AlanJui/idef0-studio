@@ -10,7 +10,7 @@
 - 新建、範例、匯入 YAML／JSON、編輯原始碼、儲存專案
 - 復原、縮放、本圖檢核與補入上層／分配
 - 附註、快速定位 I／O／C／M／N
-- 匯出 SVG、PNG、DOT、Markdown + SVG、ZIP、本層 YAML
+- 匯出 SVG、PNG、DOT、Graphviz、Markdown + SVG、ZIP、本層 YAML
 - 匯出繁體中文系統企劃書（按鈕「匯出企統企劃書」，檔名 `系統企劃書.md`，含 Graphviz 附錄）
 - 製作《系統企劃書》：預覽、ZIP、寫入工作目錄
 
