@@ -1,0 +1,185 @@
+import {
+  childDiagramNode,
+  contextActivity,
+  findActivity,
+  itemKey,
+  parentActivityId,
+  parentDiagramNode,
+} from "./model";
+import type { Activity, IcomItem, IcomKind, Idef0Model } from "./types";
+
+export const ICOM_KEYS: IcomKind[] = ["input", "control", "output", "mechanism"];
+export const ICOM_AUDIT_LABEL: Record<IcomKind, string> = {
+  input: "I 輸入",
+  control: "C 控制",
+  output: "O 輸出",
+  mechanism: "M 機制",
+};
+
+export type DiagramLink = {
+  s: number | null;
+  r?: number;
+  d: number | null;
+  j?: number;
+  t: number;
+  v: IcomItem;
+};
+
+export type DiagramIssue = {
+  msg: string;
+  kind?: IcomKind;
+  item?: IcomItem;
+  to?: "parent" | "child";
+};
+
+function itemsOf(activity: Activity, kind: IcomKind): IcomItem[] {
+  if (kind === "input") return activity.inputs;
+  if (kind === "control") return activity.controls;
+  if (kind === "output") return activity.outputs;
+  return activity.mechanisms;
+}
+
+function same(a: IcomItem, b: IcomItem): boolean {
+  return itemKey(a) === itemKey(b);
+}
+
+export function analyzeDiagram(
+  parent: Activity,
+  nodes: Activity[],
+  black: boolean
+): { links: DiagramLink[]; issues: DiagramIssue[] } {
+  const links: DiagramLink[] = [];
+  const issues: DiagramIssue[] = [];
+  const outs = nodes.flatMap((node, i) =>
+    node.outputs.map((v, j) => ({ v, i, j, used: false }))
+  );
+  const ext: IcomItem[][] = ICOM_KEYS.map(() => []);
+
+  function warn(msg: string, kind?: IcomKind, item?: IcomItem, to?: "parent" | "child") {
+    issues.push({ msg, kind, item, to });
+  }
+
+  nodes.forEach((node, i) => {
+    if (!node.outputs.length) warn(`${node.name} 缺少輸出`);
+    ICOM_KEYS.forEach((kind, t) => {
+      itemsOf(node, kind).forEach((v, j) => {
+        if (itemsOf(node, kind).slice(0, j).some((other) => same(other, v))) {
+          warn(`${node.name} 重複 ${v.name}`);
+        }
+        if (t === 2) return;
+        const sources =
+          t === 3
+            ? []
+            : outs.filter((output) => output.i !== i && same(output.v, v));
+        const source = sources.length === 1 ? sources[0] : null;
+        if (sources.length > 1) warn(`${v.name} 來源不唯一，請改名`);
+        if (source) {
+          source.used = true;
+          if (source.v.type !== v.type) warn(`${v.name} 內部型別不一致`);
+          if (itemsOf(parent, kind).some((item) => same(item, v))) {
+            warn(`${v.name} 同時有外部與內部來源，圖採內部`);
+          }
+        } else {
+          ext[t].push(v);
+        }
+        links.push({ s: source?.i ?? null, r: source?.j, d: i, j, t, v });
+      });
+    });
+  });
+
+  outs.forEach(({ v, i, j, used }) => {
+    if (outs.some((output) => output.i !== i && same(output.v, v))) {
+      warn(`${v.name} 有多個產出者`);
+    }
+    if (!used || parent.outputs.some((item) => same(v, item))) {
+      ext[2].push(v);
+      links.push({ s: i, r: j, d: null, t: 2, v });
+    }
+  });
+
+  if (!black) {
+    if (nodes.length < 2) warn("分解圖建議配置 2–7 個功能");
+    ICOM_KEYS.forEach((kind, t) => {
+      itemsOf(parent, kind).forEach((v) => {
+        if (!ext[t].some((item) => same(v, item))) {
+          warn(`未分配 ${ICOM_AUDIT_LABEL[kind]} · ${v.name}`, kind, v, "child");
+        }
+      });
+      ext[t].forEach((v) => {
+        const match = itemsOf(parent, kind).find((item) => same(v, item));
+        if (!match) warn(`上層未列 ${ICOM_AUDIT_LABEL[kind]} · ${v.name}`, kind, v, "parent");
+        else if (match.type !== v.type) warn(`${v.name} 上下層型別不一致`);
+      });
+    });
+  }
+
+  return { links, issues };
+}
+
+export function parentForDiagram(
+  model: Idef0Model,
+  node: string
+): Activity | undefined {
+  if (node === "A-0") return contextActivity(model);
+  const parentNode = parentDiagramNode(node);
+  const parentId = parentActivityId(node);
+  if (!parentNode || !parentId) return undefined;
+  return model.diagrams[parentNode]?.activities.find((activity) => activity.id === parentId);
+}
+
+export function analyzeCurrent(model: Idef0Model, node: string) {
+  const parent = parentForDiagram(model, node);
+  const nodes =
+    node === "A-0"
+      ? model.diagrams["A-0"]?.activities ?? []
+      : model.diagrams[node]?.activities ?? [];
+  if (!parent) return { links: [] as DiagramLink[], issues: [] as DiagramIssue[] };
+  return analyzeDiagram(parent, nodes, node === "A-0");
+}
+
+export function countDiagramIssues(model: Idef0Model, node: string): number {
+  if (node === "A-0") return 0;
+  return analyzeCurrent(model, node).issues.length;
+}
+
+export function totalDecompositionIssues(model: Idef0Model): number {
+  let total = 0;
+  function walk(activityId: string) {
+    const child = childDiagramNode(activityId);
+    const diagram = model.diagrams[child];
+    if (!diagram) return;
+    total += analyzeCurrent(model, child).issues.length;
+    for (const activity of diagram.activities) walk(activity.id);
+  }
+  const context = contextActivity(model);
+  if (context) walk(context.id);
+  return total;
+}
+
+export function applyIssueFix(
+  model: Idef0Model,
+  node: string,
+  selectedId: string,
+  issue: DiagramIssue
+): Idef0Model {
+  if (!issue.kind || !issue.item || !issue.to) return model;
+  const targetId = issue.to === "parent" ? parentActivityId(node) : selectedId;
+  if (!targetId) return model;
+  const found = findActivity(model, targetId);
+  if (!found) return model;
+  const field = `${issue.kind}s` as "inputs" | "controls" | "outputs" | "mechanisms";
+  if (found.activity[field].some((item) => itemKey(item) === itemKey(issue.item!))) {
+    return model;
+  }
+  const next = structuredClone(model) as Idef0Model;
+  const target = findActivity(next, targetId);
+  if (!target) return model;
+  target.activity[field] = [
+    ...target.activity[field],
+    { name: issue.item.name, type: issue.item.type },
+  ];
+  if (targetId === "A0" && next.diagrams["A-0"]?.activities[0]) {
+    next.diagrams["A-0"].activities[0] = target.activity;
+  }
+  return next;
+}

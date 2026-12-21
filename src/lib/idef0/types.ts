@@ -10,10 +10,22 @@ export type Activity = {
   number: number;
   name: string;
   description: string;
+  note: string;
   inputs: IcomItem[];
   controls: IcomItem[];
   outputs: IcomItem[];
   mechanisms: IcomItem[];
+};
+
+export type ProposalMeta = {
+  owner?: string;
+  version?: string;
+  audience?: string;
+  benefit?: string;
+  scope?: string;
+  schedule?: string;
+  resources?: string;
+  acceptance?: string;
 };
 
 export type Diagram = {
@@ -25,6 +37,8 @@ export type Diagram = {
 export type Idef0Model = {
   systemName: string;
   description: string;
+  note?: string;
+  proposal?: ProposalMeta;
   diagrams: Record<string, Diagram>;
 };
 

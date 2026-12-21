@@ -16,7 +16,7 @@ const notoSerifTc = Noto_Serif_TC({
 });
 
 export const metadata: Metadata = {
-  title: "IDEF0 Studio｜系統分析與功能解構",
+  title: "IDEF0 1.4 ｜ 功能解構工作臺",
   description:
     "以 A-0 黑箱與 A0 分解繪製 IDEF0 圖，檢查輸入、控制、輸出、機制的上下層邊界。",
 };
