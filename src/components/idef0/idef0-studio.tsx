@@ -20,6 +20,10 @@ import {
   renderDiagramMermaid,
   type MermaidDirection,
 } from "@/lib/idef0/render-mermaid";
+import {
+  PLANNING_DOCUMENT_FILENAME,
+  renderPlanningDocument,
+} from "@/lib/idef0/render-planning-md";
 import { renderDiagramSvg } from "@/lib/idef0/render-svg";
 import { loadSampleModel } from "@/lib/idef0/sample";
 import type { Activity, IcomItem, IcomKind, Idef0Model } from "@/lib/idef0/types";
@@ -279,6 +283,20 @@ export function Idef0Studio() {
           </Button>
           <Button type="button" size="sm" onClick={() => void exportPng()}>
             匯出 PNG
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              downloadText(
+                PLANNING_DOCUMENT_FILENAME,
+                renderPlanningDocument(model),
+                "text/markdown;charset=utf-8"
+              )
+            }
+          >
+            匯出企統企劃書
           </Button>
         </div>
       </div>

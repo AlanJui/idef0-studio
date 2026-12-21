@@ -5,9 +5,14 @@ import { parseImportedYaml, dumpAMinus0Yaml, dumpDecompositionYaml } from "./yam
 import { verifyCurrent, verifyModel } from "./verify";
 import { renderDiagramSvg } from "./render-svg";
 import { renderDiagramDot } from "./render-dot";
+import { renderPlanningDot } from "./render-planning-dot";
 import { renderDiagramMermaid } from "./render-mermaid";
 import { layoutDiagram, type LayoutBox, type Point } from "./layout";
-import { decomposeActivity } from "./model";
+import { createBlankModel, decomposeActivity } from "./model";
+import {
+  PLANNING_DOCUMENT_FILENAME,
+  renderPlanningDocument,
+} from "./render-planning-md";
 
 function segmentCrossesBox(start: Point, end: Point, box: LayoutBox): boolean {
   const left = Math.min(start.x, end.x);
@@ -121,18 +126,87 @@ test("可輸出 Graphviz 四向埠與 Mermaid 語法", () => {
   assert.match(dot, /color="#9ec9d6"/);
   assert.match(dot, /color="#7dcea0"/);
   const mermaid = renderDiagramMermaid(model, "A-0");
-  assert.match(mermaid, /flowchart LR/);
+  assert.match(mermaid, /flowchart TB/);
+  assert.match(mermaid, /direction LR/);
   assert.match(mermaid, /漢字注音工作表/);
+  assert.match(mermaid, /subgraph row\[" "\]/);
+  assert.match(mermaid, /subgraph core\[" "\]/);
+  assert.match(mermaid, /M0 -\.-> row/);
+  assert.match(mermaid, /row ~~~ M0/);
+  assert.doesNotMatch(mermaid, /M0 -\.-> core/);
+  const contextCore = mermaid.slice(
+    mermaid.indexOf('subgraph core[" "]'),
+    mermaid.indexOf("    end")
+  );
+  assert.match(contextCore, /A0\[/);
+  assert.doesNotMatch(contextCore, /I0\[/);
+  assert.doesNotMatch(contextCore, /O0\[/);
   assert.match(mermaid, /stroke:#9ec9d6/);
   assert.match(mermaid, /stroke:#7dcea0/);
   const downward = renderDiagramMermaid(model, "A0");
-  assert.match(downward, /flowchart TD/);
-  assert.match(downward, /direction TD/);
+  assert.match(downward, /flowchart TB/);
+  assert.match(downward, /direction TB/);
   assert.match(downward, /A1 ~~~ A2/);
+  assert.match(downward, /I0 --> A1/);
+  assert.match(downward, /A4 --> O0/);
+  assert.match(downward, /M0 -\.-> A4/);
+  assert.match(downward, /subgraph rowM0\[" "\]/);
+  assert.doesNotMatch(downward, /M0 -\.-> core/);
+  assert.doesNotMatch(downward, /subgraph rowA4/);
   assert.match(downward, /stroke:#9ec9d6/);
   assert.match(downward, /stroke:#7dcea0/);
   const sideways = renderDiagramMermaid(model, "A0", "LR");
-  assert.match(sideways, /flowchart LR/);
+  assert.match(sideways, /flowchart TB/);
+  assert.match(sideways, /direction LR/);
+  assert.match(sideways, /M0 -\.-> A4/);
+});
+
+test("A-0 由左至右且機制在下，A0 由上至下且機制在左", () => {
+  const model = loadSampleModel();
+  model.diagrams["A-0"].activities[0]?.controls.push({
+    name: "製作規範",
+    type: "文件",
+  });
+  model.diagrams.A0.activities[0]?.controls.push({
+    name: "製作規範",
+    type: "文件",
+  });
+  const context = renderDiagramMermaid(model, "A-0");
+  assert.match(context, /flowchart TB/);
+  assert.match(context, /direction LR/);
+  assert.match(context, /C0\["C 製作規範（文件）"\]/);
+  assert.match(context, /C0 -\.-> row/);
+  assert.match(context, /row ~~~ M0/);
+  assert.match(context, /M0 -\.-> row/);
+  const child = renderDiagramMermaid(model, "A0");
+  assert.match(child, /flowchart TB/);
+  assert.match(child, /direction TB/);
+  assert.match(child, /C0\["C 製作規範（文件）"\]/);
+  assert.match(child, /C0 -\.-> A1/);
+  assert.match(child, /M0 -\.-> A4/);
+  assert.doesNotMatch(child, /M0 -\.-> core/);
+  assert.doesNotMatch(child, /C0 -\.-> core/);
+  assert.doesNotMatch(child, /subgraph rowA4/);
+});
+
+test("A0 圖把各活動的機制、控制、輸入與輸出畫到該活動", () => {
+  const model = loadSampleModel();
+  model.diagrams.A0.activities[0]?.controls.push({
+    name: "製作規範",
+    type: "文件",
+  });
+  model.diagrams.A0.activities[1]?.mechanisms.push({
+    name: "語音合成器",
+    type: "TTS語音合成器",
+  });
+  const mermaid = renderDiagramMermaid(model, "A0");
+  assert.match(mermaid, /I0 --> A1/);
+  assert.match(mermaid, /A1 -->\|"漢字標音網頁（HTML檔案）"\| A2/);
+  assert.match(mermaid, /A4 --> O0/);
+  assert.match(mermaid, /C0 -\.-> A1/);
+  assert.match(mermaid, /M0 -\.-> A2/);
+  assert.match(mermaid, /M1 -\.-> A4/);
+  assert.doesNotMatch(mermaid, /-\.-> core/);
 });
 
 test("YAML 匯出後可再匯入", () => {
@@ -149,4 +223,111 @@ test("可把 A1 再分解成下一層", () => {
   const model = decomposeActivity(loadSampleModel(), "A1", 3);
   assert.equal(model.diagrams.A1.activities.length, 3);
   assert.equal(model.diagrams.A1.activities[0]?.id, "A11");
+});
+
+test("企劃書 Graphviz 只把活動畫進方框，並用冒號標示 ICOM", () => {
+  const model = loadSampleModel();
+  const context = renderPlanningDot(model, "A-0");
+  assert.match(context, /I: 漢字注音工作表/);
+  assert.match(context, /O: 閩音詩詞MV影片/);
+  assert.match(context, /M: 操作介面/);
+  assert.match(context, /shape=plaintext/);
+  assert.match(context, /閩音詩詞MV産生器/);
+  assert.match(context, />A0　</);
+  assert.doesNotMatch(context, /A0 閩音詩詞MV産生器/);
+  assert.match(context, /I0:e -> A0:w/);
+  assert.match(context, /A0:e -> O0:w/);
+  assert.match(context, /A0:p0:s -> M0:n/);
+
+  const child = renderPlanningDot(model, "A0");
+  assert.match(child, /rankdir=TB/);
+  assert.match(child, /I: 漢字注音工作表/);
+  assert.match(child, /M: 操作介面/);
+  assert.match(child, /製作閩音詩詞MV影片/);
+  assert.match(child, />A4　</);
+  assert.match(child, /M0:e -> A4:w/);
+  assert.doesNotMatch(child, /A4 製作閩音詩詞MV影片/);
+
+  model.diagrams["A-0"].activities[0]?.controls.push({
+    name: "製作規範",
+    type: "文件",
+  });
+  model.diagrams.A0.activities[0]?.controls.push({
+    name: "製作規範",
+    type: "文件",
+  });
+  const controlledContext = renderPlanningDot(model, "A-0");
+  assert.match(controlledContext, /C: 製作規範/);
+  assert.match(controlledContext, /C0:s -> A0:c0:n/);
+  const controlledChild = renderPlanningDot(model, "A0");
+  assert.match(controlledChild, /C: 製作規範/);
+  assert.match(controlledChild, /rank=same; A1; C0/);
+  assert.match(controlledChild, /C0:w -> A1:e/);
+});
+
+test("系統企劃書檔名固定為 系統企劃書.md", () => {
+  assert.equal(PLANNING_DOCUMENT_FILENAME, "系統企劃書.md");
+});
+
+test("範例模型可產生繁中系統企劃書，且只使用模型既有內容", () => {
+  const markdown = renderPlanningDocument(loadSampleModel());
+  assert.match(markdown, /^# 閩音詩詞MV産生器 系統企劃書/m);
+  assert.match(markdown, /## 1\. 目的/);
+  assert.match(markdown, /依據Excel之【漢字注音】工作表/);
+  assert.match(markdown, /## 2\. 系統邊界/);
+  assert.match(markdown, /漢字注音工作表（Excel檔案）/);
+  assert.match(markdown, /閩音詩詞MV影片（\.mp4檔案）/);
+  assert.match(markdown, /## 3\. 功能分解/);
+  assert.match(markdown, /A1 製作漢字標音網頁/);
+  assert.match(markdown, /A2 製作閩南話誦讀語音/);
+  assert.match(markdown, /A1 → A2：漢字標音網頁（HTML檔案）/);
+  assert.match(markdown, /## 4\. ICOM 摘要/);
+  assert.match(markdown, /語音合成器（TTS語音合成器）/);
+  assert.match(markdown, /## 5\. 上下層邊界說明/);
+  assert.match(markdown, /依下層活動推得的邊界/);
+  assert.match(markdown, /## 6\. 待釐清的邊界問題/);
+  assert.match(markdown, /字幕合成器、影片合成器、語音合成器/);
+  assert.match(markdown, /## 7\. 模型完整度/);
+  assert.match(markdown, /## 附錄/);
+  assert.match(markdown, /以下 IDEF0 塑模圖，由 Graphviz 繪製而成。/);
+  assert.match(markdown, /### A-0：系統頂層概觀/);
+  assert.match(markdown, /### A0：系統第 1 階層功能架構/);
+  assert.match(markdown, /```dot/);
+  assert.match(markdown, /I: 漢字注音工作表/);
+  assert.match(markdown, /O: 閩音詩詞MV影片/);
+  assert.match(markdown, /M: 操作介面/);
+  assert.match(markdown, /M0:e -> A4:w/);
+  assert.doesNotMatch(markdown, /```mermaid/);
+  assert.match(markdown, /<B>閩音詩詞MV産生器<\/B>/);
+  assert.match(markdown, /漢字注音工作表/);
+  assert.match(markdown, /製作漢字標音網頁/);
+  assert.doesNotMatch(markdown, /minnan-voice/);
+  assert.doesNotMatch(markdown, /預算|時程|利害關係人/);
+});
+
+test("空白模型仍可產生企劃書並指出缺漏", () => {
+  const markdown = renderPlanningDocument(createBlankModel("新系統"));
+  assert.match(markdown, /^# 新系統 系統企劃書/m);
+  assert.match(markdown, /模型尚未記載系統目的說明/);
+  assert.match(markdown, /目前尚未分解子功能/);
+  assert.match(markdown, /尚未將系統分解為子功能/);
+  assert.match(markdown, /A-0 尚未列出輸入/);
+  assert.match(markdown, /A-0 尚未列出輸出/);
+  assert.match(markdown, /A-0 尚未列出控制/);
+  assert.match(markdown, /A-0 尚未列出機制/);
+  assert.match(markdown, /目前只有 A-0 黑箱/);
+  assert.match(markdown, /## 附錄/);
+  assert.match(markdown, /```dot/);
+  assert.match(markdown, /新系統/);
+  assert.match(markdown, />A0　</);
+  assert.doesNotMatch(markdown, /閩音詩詞MV産生器/);
+});
+
+test("再分解後的企劃書會列入下一層活動", () => {
+  const markdown = renderPlanningDocument(decomposeActivity(loadSampleModel(), "A1", 3));
+  assert.match(markdown, /A11 /);
+  assert.match(markdown, /下一層分解：A1/);
+  assert.match(markdown, /### A1 /);
+  assert.match(markdown, /## 附錄/);
+  assert.match(markdown, /A11/);
 });

@@ -12,6 +12,7 @@
 - 自動檢查上下層 ICOM 邊界是否一致
 - 匯入／匯出 YAML
 - 匯出 SVG、PNG
+- 匯出繁體中文系統企劃書（`系統企劃書.md`）
 - 複製可貼進 Markdown 的 Graphviz DOT 與 Mermaid
 
 ## 本機執行
