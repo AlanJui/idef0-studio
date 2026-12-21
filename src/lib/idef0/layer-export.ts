@@ -1,6 +1,7 @@
 import { analyzeCurrent, ICOM_AUDIT_LABEL, ICOM_KEYS } from "./analyze";
 import { itemKey } from "./model";
 import { renderDiagramDot } from "./render-dot";
+import { renderPlanningDot } from "./render-planning-dot";
 import { renderDiagramSvg } from "./render-svg";
 import type { Idef0Model } from "./types";
 import { dumpLayerYaml } from "./yaml";
@@ -55,6 +56,10 @@ export function currentLayerFiles(
 
 export function layerDot(model: Idef0Model, node: string): string {
   return renderDiagramDot(model, node);
+}
+
+export function layerGraphviz(model: Idef0Model, node: string): string {
+  return renderPlanningDot(model, node);
 }
 
 export function layerYaml(model: Idef0Model, node: string): string {
