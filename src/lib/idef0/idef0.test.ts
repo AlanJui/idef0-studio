@@ -8,7 +8,9 @@ import { renderDiagramDot } from "./render-dot";
 import { renderPlanningDot } from "./render-planning-dot";
 import { renderDiagramMermaid } from "./render-mermaid";
 import { layoutDiagram, type LayoutBox, type Point } from "./layout";
-import { createBlankModel, decomposeActivity } from "./model";
+import { createBlankModel, decomposeActivity, modelToProject, projectToModel } from "./model";
+import { dumpProjectYaml, parseProjectTree } from "./yaml";
+import { analyzeCurrent } from "./analyze";
 import {
   PLANNING_DOCUMENT_FILENAME,
   renderPlanningDocument,
@@ -330,4 +332,31 @@ test("再分解後的企劃書會列入下一層活動", () => {
   assert.match(markdown, /### A1 /);
   assert.match(markdown, /## 附錄/);
   assert.match(markdown, /A11/);
+});
+
+test("專案 YAML 可來回轉換並保留附註", () => {
+  const model = loadSampleModel();
+  model.diagrams.A0.activities[0].note = "先完成標音網頁";
+  const dumped = dumpProjectYaml(model);
+  const roundtrip = projectToModel(parseProjectTree(dumped));
+  assert.equal(roundtrip.systemName, "閩音詩詞MV産生器");
+  assert.equal(roundtrip.diagrams.A0.activities.length, 4);
+  assert.equal(roundtrip.diagrams.A0.activities[0]?.note, "先完成標音網頁");
+  assert.equal(modelToProject(roundtrip).process.length, 4);
+});
+
+test("本圖檢核會列出尚未下放的機制", () => {
+  const issues = analyzeCurrent(loadSampleModel(), "A0").issues.map((issue) => issue.msg);
+  assert.equal(issues.some((msg) => msg.includes("語音合成器")), true);
+  assert.equal(issues.some((msg) => msg.includes("未分配")), true);
+});
+
+test("有附註時企劃書會列入附註，且仍保留 Graphviz 附錄", () => {
+  const model = loadSampleModel();
+  model.diagrams["A-0"].activities[0].note = "系統邊界說明";
+  const markdown = renderPlanningDocument(model);
+  assert.match(markdown, /系統附註：系統邊界說明/);
+  assert.match(markdown, /## 附錄/);
+  assert.match(markdown, /以下 IDEF0 塑模圖，由 Graphviz 繪製而成。/);
+  assert.equal(PLANNING_DOCUMENT_FILENAME, "系統企劃書.md");
 });

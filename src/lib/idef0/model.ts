@@ -11,6 +11,7 @@ export function cloneItem(item: IcomItem): IcomItem {
 export function cloneActivity(activity: Activity): Activity {
   return {
     ...activity,
+    note: activity.note ?? "",
     inputs: activity.inputs.map(cloneItem),
     controls: activity.controls.map(cloneItem),
     outputs: activity.outputs.map(cloneItem),
@@ -30,6 +31,8 @@ export function cloneModel(model: Idef0Model): Idef0Model {
   return {
     systemName: model.systemName,
     description: model.description,
+    note: model.note ?? "",
+    proposal: model.proposal ? { ...model.proposal } : undefined,
     diagrams,
   };
 }
@@ -61,6 +64,7 @@ export function emptyActivity(id: string, number: number, name = ""): Activity {
     number,
     name,
     description: "",
+    note: "",
     inputs: [],
     controls: [],
     outputs: [],
@@ -158,6 +162,7 @@ export function createBlankModel(systemName = "未命名系統"): Idef0Model {
   return {
     systemName,
     description: "",
+    note: "",
     diagrams: {
       "A-0": {
         node: "A-0",
@@ -213,6 +218,7 @@ export function updateDiagram(
     if (context) {
       next.systemName = context.name || next.systemName;
       next.description = context.description;
+      next.note = context.note ?? "";
       next.diagrams["A-0"].title = context.name || next.diagrams["A-0"].title;
     }
   }
@@ -234,16 +240,62 @@ export function updateActivity(
 }
 
 export function addProcess(model: Idef0Model, node: string): Idef0Model {
+  return addNamedProcesses(model, node, [`子功能 ${(model.diagrams[node]?.activities.length ?? 0) + 1}`]);
+}
+
+export function addNamedProcesses(
+  model: Idef0Model,
+  node: string,
+  names: string[]
+): Idef0Model {
   const diagram = model.diagrams[node];
-  if (!diagram || node === "A-0" || diagram.activities.length >= 7) return model;
-  const number = diagram.activities.length + 1;
-  return updateDiagram(model, node, (current) => ({
-    ...current,
-    activities: [
-      ...current.activities,
-      emptyActivity(activityIdFor(node, number), number, `子功能 ${number}`),
-    ],
-  }));
+  const cleaned = names.map((name) => name.trim()).filter(Boolean);
+  if (!diagram || node === "A-0" || cleaned.length === 0) return model;
+  if (diagram.activities.length + cleaned.length > 7) return model;
+  return updateDiagram(model, node, (current) => {
+    const activities = [...current.activities];
+    for (const name of cleaned) {
+      const number = activities.length + 1;
+      activities.push(emptyActivity(activityIdFor(node, number), number, name));
+    }
+    return { ...current, activities };
+  });
+}
+
+function collectDescendantNodes(model: Idef0Model, activityId: string): string[] {
+  const nodes: string[] = [];
+  const childNode = childDiagramNode(activityId);
+  const diagram = model.diagrams[childNode];
+  if (!diagram) return nodes;
+  nodes.push(childNode);
+  for (const activity of diagram.activities) {
+    nodes.push(...collectDescendantNodes(model, activity.id));
+  }
+  return nodes;
+}
+
+function remapDiagramTree(
+  model: Idef0Model,
+  fromNode: string,
+  toNode: string
+): void {
+  if (fromNode === toNode) return;
+  const diagram = model.diagrams[fromNode];
+  if (!diagram) return;
+  delete model.diagrams[fromNode];
+  const activities = diagram.activities.map((activity, index) => {
+    const number = index + 1;
+    const nextId = activityIdFor(toNode, number);
+    const oldChild = childDiagramNode(activity.id);
+    const newChild = childDiagramNode(nextId);
+    if (model.diagrams[oldChild]) remapDiagramTree(model, oldChild, newChild);
+    return { ...cloneActivity(activity), id: nextId, number };
+  });
+  model.diagrams[toNode] = {
+    node: toNode,
+    title: diagram.title,
+    activities,
+  };
 }
 
 export function removeProcess(
@@ -252,19 +304,30 @@ export function removeProcess(
   activityId: string
 ): Idef0Model {
   const diagram = model.diagrams[node];
-  if (!diagram || node === "A-0" || diagram.activities.length <= 2) return model;
-  const next = updateDiagram(model, node, (current) => {
-    const kept = current.activities.filter((activity) => activity.id !== activityId);
-    return {
-      ...current,
-      activities: kept.map((activity, index) => ({
-        ...activity,
-        number: index + 1,
-        id: activityIdFor(node, index + 1),
-      })),
-    };
-  });
-  delete next.diagrams[childDiagramNode(activityId)];
+  if (!diagram || node === "A-0") return model;
+  const next = cloneModel(model);
+  for (const descendant of collectDescendantNodes(next, activityId)) {
+    delete next.diagrams[descendant];
+  }
+  const kept = next.diagrams[node].activities.filter(
+    (activity) => activity.id !== activityId
+  );
+  const remapped: Activity[] = [];
+  for (const [index, activity] of kept.entries()) {
+    const number = index + 1;
+    const nextId = activityIdFor(node, number);
+    const oldChild = childDiagramNode(activity.id);
+    const newChild = childDiagramNode(nextId);
+    if (oldChild !== newChild && next.diagrams[oldChild]) {
+      remapDiagramTree(next, oldChild, newChild);
+    }
+    remapped.push({ ...cloneActivity(activity), id: nextId, number });
+  }
+  if (remapped.length === 0) {
+    delete next.diagrams[node];
+  } else {
+    next.diagrams[node] = { ...next.diagrams[node], activities: remapped };
+  }
   return next;
 }
 
@@ -273,4 +336,156 @@ export function diagramTitle(model: Idef0Model, node: string): string {
   if (!diagram) return node;
   if (node === "A-0") return `${model.systemName}｜A-0 黑箱`;
   return `${diagram.title}｜${node}`;
+}
+
+export type ProjectNode = {
+  name: string;
+  description: string;
+  note: string;
+  inputs: IcomItem[];
+  controls: IcomItem[];
+  outputs: IcomItem[];
+  mechanisms: IcomItem[];
+  process: ProjectNode[];
+  proposal?: Idef0Model["proposal"];
+};
+
+function activityToNode(model: Idef0Model, activity: Activity): ProjectNode {
+  const childNode = childDiagramNode(activity.id);
+  const children = model.diagrams[childNode]?.activities ?? [];
+  return {
+    name: activity.name,
+    description: activity.description,
+    note: activity.note ?? "",
+    inputs: activity.inputs.map(cloneItem),
+    controls: activity.controls.map(cloneItem),
+    outputs: activity.outputs.map(cloneItem),
+    mechanisms: activity.mechanisms.map(cloneItem),
+    process: children.map((child) => activityToNode(model, child)),
+  };
+}
+
+export function modelToProject(model: Idef0Model): ProjectNode {
+  const context = contextActivity(model) ?? emptyActivity("A0", 0, model.systemName);
+  const tree = activityToNode(model, context);
+  tree.name = model.systemName || context.name;
+  tree.description = model.description || context.description;
+  tree.note = model.note || context.note || "";
+  if (model.proposal && Object.keys(model.proposal).length > 0) {
+    tree.proposal = { ...model.proposal };
+  }
+  return tree;
+}
+
+function fillDiagrams(
+  diagrams: Record<string, Diagram>,
+  node: ProjectNode,
+  activityId: string
+) {
+  if (!node.process.length) return;
+  const diagramNode = childDiagramNode(activityId);
+  diagrams[diagramNode] = {
+    node: diagramNode,
+    title: node.name,
+    activities: node.process.map((child, index) => {
+      const number = index + 1;
+      const id = activityIdFor(diagramNode, number);
+      const activity: Activity = {
+        id,
+        number,
+        name: child.name,
+        description: child.description,
+        note: child.note,
+        inputs: child.inputs.map(cloneItem),
+        controls: child.controls.map(cloneItem),
+        outputs: child.outputs.map(cloneItem),
+        mechanisms: child.mechanisms.map(cloneItem),
+      };
+      fillDiagrams(diagrams, child, id);
+      return activity;
+    }),
+  };
+}
+
+export function projectToModel(tree: ProjectNode): Idef0Model {
+  const context: Activity = {
+    id: "A0",
+    number: 0,
+    name: tree.name,
+    description: tree.description,
+    note: tree.note,
+    inputs: tree.inputs.map(cloneItem),
+    controls: tree.controls.map(cloneItem),
+    outputs: tree.outputs.map(cloneItem),
+    mechanisms: tree.mechanisms.map(cloneItem),
+  };
+  const diagrams: Record<string, Diagram> = {
+    "A-0": {
+      node: "A-0",
+      title: tree.name,
+      activities: [context],
+    },
+  };
+  fillDiagrams(diagrams, tree, "A0");
+  return {
+    systemName: tree.name,
+    description: tree.description,
+    note: tree.note,
+    proposal: tree.proposal ? { ...tree.proposal } : undefined,
+    diagrams,
+  };
+}
+
+export function attachProcess(
+  model: Idef0Model,
+  activityId: string,
+  children: ProjectNode[]
+): Idef0Model {
+  const found = findActivity(model, activityId);
+  if (!found || children.length === 0) return model;
+  if (children.length > 7) {
+    throw new Error("同層最多 7 個功能");
+  }
+  const next = cloneModel(model);
+  for (const descendant of collectDescendantNodes(next, activityId)) {
+    delete next.diagrams[descendant];
+  }
+  const host = findActivity(next, activityId);
+  if (!host) return model;
+  const diagramNode = childDiagramNode(activityId);
+  next.diagrams[diagramNode] = {
+    node: diagramNode,
+    title: host.activity.name || diagramNode,
+    activities: children.map((child, index) => {
+      const number = index + 1;
+      const id = activityIdFor(diagramNode, number);
+      return {
+        id,
+        number,
+        name: child.name,
+        description: child.description,
+        note: child.note,
+        inputs: child.inputs.map(cloneItem),
+        controls: child.controls.map(cloneItem),
+        outputs: child.outputs.map(cloneItem),
+        mechanisms: child.mechanisms.map(cloneItem),
+      };
+    }),
+  };
+  for (const [index, child] of children.entries()) {
+    fillDiagrams(next.diagrams, child, activityIdFor(diagramNode, index + 1));
+  }
+  return next;
+}
+
+export function ensureActivityNotes(model: Idef0Model): Idef0Model {
+  const next = cloneModel(model);
+  for (const diagram of Object.values(next.diagrams)) {
+    diagram.activities = diagram.activities.map((activity) => ({
+      ...activity,
+      note: activity.note ?? "",
+    }));
+  }
+  next.note = next.note ?? next.diagrams["A-0"]?.activities[0]?.note ?? "";
+  return next;
 }

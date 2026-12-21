@@ -1,52 +1,103 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Button } from "@/components/ui/button";
 import {
-  addProcess,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  analyzeCurrent,
+  applyIssueFix,
+  countDiagramIssues,
+  totalDecompositionIssues,
+} from "@/lib/idef0/analyze";
+import {
+  canPickDirectory,
+  folderStore,
+  putFiles,
+} from "@/lib/idef0/folder";
+import {
+  currentLayerFiles,
+  layerBaseName,
+  layerDot,
+  layerInterfaceMarkdown,
+  layerYaml,
+} from "@/lib/idef0/layer-export";
+import {
+  addNamedProcesses,
+  attachProcess,
   childDiagramNode,
   createBlankModel,
-  decomposeActivity,
-  diagramTitle,
+  ensureActivityNotes,
   findActivity,
-  itemLabel,
   listDiagramNodes,
+  parentDiagramNode,
   removeProcess,
   updateActivity,
 } from "@/lib/idef0/model";
-import { renderDiagramDot } from "@/lib/idef0/render-dot";
-import {
-  defaultMermaidDirection,
-  renderDiagramMermaid,
-  type MermaidDirection,
-} from "@/lib/idef0/render-mermaid";
 import {
   PLANNING_DOCUMENT_FILENAME,
   renderPlanningDocument,
 } from "@/lib/idef0/render-planning-md";
+import { layoutDiagram } from "@/lib/idef0/layout";
 import { renderDiagramSvg } from "@/lib/idef0/render-svg";
 import { loadSampleModel } from "@/lib/idef0/sample";
-import type { Activity, IcomItem, IcomKind, Idef0Model } from "@/lib/idef0/types";
-import { ICOM_LABEL, ICOM_ORDER } from "@/lib/idef0/types";
-import { verifyCurrent } from "@/lib/idef0/verify";
+import type { Activity, IcomItem, Idef0Model, ProposalMeta } from "@/lib/idef0/types";
+import { makeZip } from "@/lib/idef0/zip";
 import {
-  dumpAMinus0Yaml,
-  dumpCombinedYaml,
-  dumpDecompositionYaml,
+  dumpProjectYaml,
   parseImportedYaml,
+  parseProcessNodes,
+  parseProjectTree,
+  parseYamlDocument,
 } from "@/lib/idef0/yaml";
+import { projectToModel } from "@/lib/idef0/model";
 
 const STORAGE_KEY = "idef0-studio-model-v1";
-const ICOM_KINDS: IcomKind[] = ICOM_ORDER;
+const PLAN_LABELS: [keyof ProposalMeta, string][] = [
+  ["owner", "撰寫人或負責單位"],
+  ["version", "文件版本"],
+  ["audience", "使用對象與需求"],
+  ["benefit", "預期效益"],
+  ["scope", "範圍限制"],
+  ["schedule", "執行階段與時程"],
+  ["resources", "人力與預算"],
+  ["acceptance", "驗收條件"],
+];
+const JUMP_FIELDS: Record<string, string> = {
+  i: "inputs",
+  o: "outputs",
+  c: "controls",
+  m: "mechanisms",
+  n: "note",
+};
 
-function downloadText(filename: string, text: string, type: string) {
-  const blob = new Blob([text], { type });
+type Draft = {
+  name: string;
+  description: string;
+  note: string;
+  inputs: string;
+  outputs: string;
+  controls: string;
+  mechanisms: string;
+};
+
+type HistoryEntry = {
+  model: Idef0Model;
+  node: string;
+  selectedId: string | null;
+};
+
+function downloadBlob(filename: string, data: Blob | string, type?: string) {
+  const blob = data instanceof Blob ? data : new Blob([data], { type: type ?? "text/plain;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = filename;
   link.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
 async function svgToPngBlob(svg: string): Promise<Blob> {
@@ -57,77 +108,114 @@ async function svgToPngBlob(svg: string): Promise<Blob> {
     image.src = url;
     await image.decode();
     const canvas = document.createElement("canvas");
-    canvas.width = image.width * 2;
-    canvas.height = image.height * 2;
+    const scale = Math.min(2, 7500 / Math.max(image.width, image.height));
+    canvas.width = image.width * scale;
+    canvas.height = image.height * scale;
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("無法建立畫布");
-    ctx.scale(2, 2);
-    ctx.fillStyle = "#f6f1e7";
+    ctx.scale(scale, scale);
+    ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, image.width, image.height);
     ctx.drawImage(image, 0, 0);
-    const png = await new Promise<Blob>((resolve, reject) => {
+    return await new Promise<Blob>((resolve, reject) => {
       canvas.toBlob((value) => {
         if (value) resolve(value);
-        else reject(new Error("PNG 匯出失敗"));
+        else reject(new Error("圖片太大，請匯出 SVG"));
       }, "image/png");
     });
-    return png;
   } finally {
     URL.revokeObjectURL(url);
   }
 }
 
-function itemsOf(activity: Activity, kind: IcomKind): IcomItem[] {
-  if (kind === "input") return activity.inputs;
-  if (kind === "control") return activity.controls;
-  if (kind === "output") return activity.outputs;
-  return activity.mechanisms;
+function itemsText(items: IcomItem[]): string {
+  return items.map((item) => item.name + (item.type ? ` | ${item.type}` : "")).join("\n");
 }
 
-function withItems(activity: Activity, kind: IcomKind, items: IcomItem[]): Activity {
-  if (kind === "input") return { ...activity, inputs: items };
-  if (kind === "control") return { ...activity, controls: items };
-  if (kind === "output") return { ...activity, outputs: items };
-  return { ...activity, mechanisms: items };
+function parseItems(text: string): IcomItem[] {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [name, ...rest] = line.split("|");
+      return { name: name.trim(), type: rest.join("|").trim() };
+    })
+    .filter((item) => item.name);
+}
+
+function draftFrom(activity: Activity | null): Draft {
+  return {
+    name: activity?.name ?? "",
+    description: activity?.description ?? "",
+    note: activity?.note ?? "",
+    inputs: itemsText(activity?.inputs ?? []),
+    outputs: itemsText(activity?.outputs ?? []),
+    controls: itemsText(activity?.controls ?? []),
+    mechanisms: itemsText(activity?.mechanisms ?? []),
+  };
+}
+
+function activityLabel(node: string, activity: Activity | null): string {
+  if (!activity) return node;
+  return node === "A-0" ? "A0" : activity.id;
 }
 
 export function Idef0Studio() {
   const [model, setModel] = useState<Idef0Model>(() => loadSampleModel());
   const [node, setNode] = useState("A-0");
   const [selectedId, setSelectedId] = useState<string | null>("A0");
-  const [yamlTab, setYamlTab] = useState<"a-0" | "child" | "model">("a-0");
-  const [mermaidDirection, setMermaidDirection] = useState<MermaidDirection>("LR");
-  const [notice, setNotice] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Draft>(() =>
+    draftFrom(loadSampleModel().diagrams["A-0"].activities[0] ?? null)
+  );
+  const [dirty, setDirty] = useState(false);
+  const [viewScale, setViewScale] = useState(1);
+  const [pan, setPan] = useState({ x: 16, y: 16 });
+  const [fitMode, setFitMode] = useState<"width" | "page" | null>("width");
+  const [panning, setPanning] = useState(false);
+  const [exportFormat, setExportFormat] = useState("SVG");
+  const [status, setStatus] = useState("本機已暫存");
   const [error, setError] = useState<string | null>(null);
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [modal, setModal] = useState<
+    | null
+    | "source"
+    | "help"
+    | "matrix"
+    | "folder"
+    | "proposal"
+  >(null);
+  const [sourceText, setSourceText] = useState("");
+  const [folder, setFolder] = useState<FileSystemDirectoryHandle | null>(null);
+  const [folderInfo, setFolderInfo] = useState("");
+  const [plan, setPlan] = useState<ProposalMeta>({});
+  const [planStatus, setPlanStatus] = useState("");
+  const [planText, setPlanText] = useState("");
+  const [focusField, setFocusField] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const paperRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const hydrated = useRef(false);
-
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Idef0Model;
-        if (parsed?.diagrams?.["A-0"]) setModel(parsed);
-      }
-    } catch {
-      // Keep the sample model if stored JSON is unreadable.
-    }
-    hydrated.current = true;
-  }, []);
-
-  useEffect(() => {
-    if (!hydrated.current) return;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(model));
-  }, [model]);
+  const dirtyRef = useRef(false);
+  const viewScaleRef = useRef(1);
+  const panRef = useRef({ x: 16, y: 16 });
+  const fitModeRef = useRef<"width" | "page" | null>("width");
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    panX: number;
+    panY: number;
+    moved: boolean;
+    activityId: string | null;
+  } | null>(null);
+  const skipClickRef = useRef(false);
+  dirtyRef.current = dirty;
+  viewScaleRef.current = viewScale;
+  panRef.current = pan;
+  fitModeRef.current = fitMode;
 
   const diagram = model.diagrams[node] ?? model.diagrams["A-0"];
-  const mermaidText = renderDiagramMermaid(model, diagram.node, mermaidDirection);
-
-  useEffect(() => {
-    setMermaidDirection(
-      defaultMermaidDirection(diagram.node, diagram.activities.length)
-    );
-  }, [diagram.node, diagram.activities.length]);
   const selected =
     diagram.activities.find((activity) => activity.id === selectedId) ??
     diagram.activities[0] ??
@@ -136,516 +224,970 @@ export function Idef0Studio() {
     () => renderDiagramSvg(model, diagram.node, { selectedId: selected?.id }),
     [model, diagram.node, selected?.id]
   );
-  const issues = useMemo(() => verifyCurrent(model, diagram.node), [model, diagram.node]);
-  const unusedMechanisms = useMemo(() => {
-    if (diagram.node === "A-0") return [];
-    const parentId = diagram.node === "A0" ? "A0" : diagram.node;
-    const parent = findActivity(model, parentId)?.activity;
-    if (!parent) return [];
-    const used = new Set(
-      diagram.activities.flatMap((activity) => activity.mechanisms.map((item) => item.name))
+  const diagramSize = useMemo(() => {
+    const layout = layoutDiagram(model, diagram.node);
+    return { width: layout.width, height: layout.height };
+  }, [model, diagram.node]);
+  const analysis = useMemo(() => analyzeCurrent(model, diagram.node), [model, diagram.node]);
+  const childNode = selected ? childDiagramNode(selected.id) : "";
+  const hasChild = Boolean(selected && model.diagrams[childNode]);
+
+  const persist = useCallback((next: Idef0Model) => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      setStatus("本機已暫存");
+    } catch {
+      setStatus("請另存專案");
+    }
+  }, []);
+
+  const commit = useCallback(
+    (updater: (current: Idef0Model) => Idef0Model, nextNode = node, nextSelected = selectedId) => {
+      setHistory((stack) => [...stack.slice(-39), { model, node, selectedId }]);
+      const next = ensureActivityNotes(updater(model));
+      setModel(next);
+      setNode(next.diagrams[nextNode] ? nextNode : "A-0");
+      const diagramNow = next.diagrams[next.diagrams[nextNode] ? nextNode : "A-0"];
+      const selectedNow =
+        diagramNow.activities.find((activity) => activity.id === nextSelected)?.id ??
+        diagramNow.activities[0]?.id ??
+        null;
+      setSelectedId(selectedNow);
+      const activity =
+        diagramNow.activities.find((item) => item.id === selectedNow) ??
+        diagramNow.activities[0] ??
+        null;
+      setDraft(draftFrom(activity));
+      setDirty(false);
+      setError(null);
+      persist(next);
+    },
+    [model, node, persist, selectedId]
+  );
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        const parsed = ensureActivityNotes(JSON.parse(raw) as Idef0Model);
+        if (parsed?.diagrams?.["A-0"]) {
+          setModel(parsed);
+          const startNode = parsed.diagrams.A0 ? "A0" : "A-0";
+          setNode(startNode);
+          const activity = parsed.diagrams[startNode]?.activities[0] ?? parsed.diagrams["A-0"].activities[0];
+          setSelectedId(activity?.id ?? "A0");
+          setDraft(draftFrom(activity ?? null));
+        }
+      }
+    } catch {
+      // Keep the sample model if stored JSON is unreadable.
+    }
+    hydrated.current = true;
+    void folderStore("read")
+      .then((handle) => {
+        if (handle?.kind === "directory") setFolder(handle);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (!hydrated.current) return;
+    persist(model);
+  }, [model, persist]);
+
+  useEffect(() => {
+    if (dirty) return;
+    setDraft(draftFrom(selected));
+  }, [dirty, selected]);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (modal && !dialog.open) dialog.showModal();
+    if (!modal && dialog.open) dialog.close();
+  }, [modal]);
+
+  const applyView = useCallback((scale: number, nextPan: { x: number; y: number }, mode: "width" | "page" | null) => {
+    const clamped = Math.max(0.12, Math.min(6, scale));
+    setViewScale(clamped);
+    setPan(nextPan);
+    setFitMode(mode);
+  }, []);
+
+  const fitWidth = useCallback(() => {
+    const paper = paperRef.current;
+    if (!paper) return;
+    const pad = 16;
+    const availW = Math.max(40, paper.clientWidth - pad * 2);
+    const scale = availW / diagramSize.width;
+    applyView(scale, { x: pad, y: pad }, "width");
+  }, [applyView, diagramSize.width]);
+
+  const fitPage = useCallback(() => {
+    const paper = paperRef.current;
+    if (!paper) return;
+    const pad = 16;
+    const availW = Math.max(40, paper.clientWidth - pad * 2);
+    const availH = Math.max(40, paper.clientHeight - pad * 2);
+    const scale = Math.min(availW / diagramSize.width, availH / diagramSize.height);
+    applyView(
+      scale,
+      {
+        x: pad + (availW - diagramSize.width * scale) / 2,
+        y: pad + (availH - diagramSize.height * scale) / 2,
+      },
+      "page"
     );
-    return parent.mechanisms.filter((item) => item.name && !used.has(item.name));
-  }, [model, diagram]);
+  }, [applyView, diagramSize.height, diagramSize.width]);
 
-  function replaceModel(next: Idef0Model, nextNode = node) {
-    setModel(next);
-    setNode(next.diagrams[nextNode] ? nextNode : "A-0");
-    setError(null);
+  const zoomAt = useCallback((nextScale: number, originX: number, originY: number) => {
+    const current = viewScaleRef.current;
+    const clamped = Math.max(0.12, Math.min(6, nextScale));
+    const ratio = clamped / current;
+    const currentPan = panRef.current;
+    applyView(
+      clamped,
+      {
+        x: originX - (originX - currentPan.x) * ratio,
+        y: originY - (originY - currentPan.y) * ratio,
+      },
+      null
+    );
+  }, [applyView]);
+
+  const zoomBy = useCallback((factor: number) => {
+    const paper = paperRef.current;
+    if (!paper) return;
+    zoomAt(viewScaleRef.current * factor, paper.clientWidth / 2, paper.clientHeight / 2);
+  }, [zoomAt]);
+
+  useEffect(() => {
+    if (fitMode === "page") fitPage();
+    else if (fitMode === "width") fitWidth();
+  }, [diagram.node, diagramSize.height, diagramSize.width, fitMode, fitPage, fitWidth]);
+
+  useEffect(() => {
+    const paper = paperRef.current;
+    if (!paper) return;
+    const observer = new ResizeObserver(() => {
+      if (fitModeRef.current === "page") fitPage();
+      else if (fitModeRef.current === "width") fitWidth();
+    });
+    observer.observe(paper);
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const rect = paper.getBoundingClientRect();
+      const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
+      zoomAt(viewScaleRef.current * factor, event.clientX - rect.left, event.clientY - rect.top);
+    };
+    paper.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      observer.disconnect();
+      paper.removeEventListener("wheel", onWheel);
+    };
+  }, [fitPage, fitWidth, zoomAt]);
+
+  function guardDirty(): boolean {
+    if (!dirtyRef.current) return true;
+    alert("請先按右欄「套用修改」。若要放棄修改，請按 Esc。");
+    return false;
   }
 
-  function patchSelected(updater: (activity: Activity) => Activity) {
+  function replaceModel(next: Idef0Model) {
+    if (!confirm("以新模型取代目前工作區？可按復原。")) return;
+    const start = next.diagrams.A0 ? "A0" : "A-0";
+    commit(() => next, start, next.diagrams[start]?.activities[0]?.id ?? "A0");
+    setFitMode("width");
+  }
+
+  function undo() {
+    if (!guardDirty()) return;
+    const previous = history.at(-1);
+    if (!previous) return;
+    setHistory((stack) => stack.slice(0, -1));
+    setModel(previous.model);
+    setNode(previous.node);
+    setSelectedId(previous.selectedId);
+    const activity =
+      previous.model.diagrams[previous.node]?.activities.find(
+        (item) => item.id === previous.selectedId
+      ) ?? previous.model.diagrams[previous.node]?.activities[0] ?? null;
+    setDraft(draftFrom(activity));
+    setDirty(false);
+    persist(previous.model);
+  }
+
+  function nav(nextNode: string, nextSelected?: string | null) {
+    if (!guardDirty()) return;
+    const target = model.diagrams[nextNode] ? nextNode : "A-0";
+    setNode(target);
+    const id =
+      nextSelected ??
+      model.diagrams[target]?.activities[0]?.id ??
+      null;
+    setSelectedId(id);
+    setFitMode("width");
+  }
+
+  function applyEdit() {
     if (!selected) return;
-    setModel((current) => updateActivity(current, diagram.node, selected.id, updater));
+    const name = draft.name.trim();
+    if (!name) {
+      alert("每個功能都需要 name，深度上限 30");
+      return;
+    }
+    commit((current) =>
+      updateActivity(current, diagram.node, selected.id, (activity) => ({
+        ...activity,
+        name,
+        description: draft.description,
+        note: draft.note,
+        inputs: parseItems(draft.inputs),
+        outputs: parseItems(draft.outputs),
+        controls: parseItems(draft.controls),
+        mechanisms: parseItems(draft.mechanisms),
+      }))
+    );
   }
+
+  const focusEditorField = useCallback((id: string) => {
+    if (modal) return;
+    const field = document.getElementById(id) as HTMLTextAreaElement | HTMLInputElement | null;
+    if (!field) return;
+    field.focus({ preventScroll: true });
+    const length = field.value.length;
+    field.setSelectionRange(length, length);
+    field.scrollIntoView({ block: "nearest", inline: "nearest" });
+    setFocusField(id);
+  }, [modal]);
 
   async function onImportFiles(files: FileList | null) {
     if (!files?.length) return;
+    if (!guardDirty()) return;
     try {
       const payload = await Promise.all(
-        [...files].map(async (file) => ({
-          name: file.name,
-          text: await file.text(),
-        }))
+        [...files].map(async (file) => ({ name: file.name, text: await file.text() }))
       );
-      const next = parseImportedYaml(payload);
-      replaceModel(next, next.diagrams.A0 ? "A0" : "A-0");
-      setSelectedId(next.diagrams.A0?.activities[0]?.id ?? "A0");
-      setNotice(`已匯入 ${payload.map((file) => file.name).join("、")}`);
+      const docs = payload.map((file) => ({ file, data: parseYamlDocument(file.text) }));
+      const named = docs.filter(({ data }) => typeof data.name === "string");
+      const processOnly = docs.filter(
+        ({ data }) => Array.isArray(data.process) && typeof data.name !== "string"
+      );
+      if (named.length > 1 || processOnly.length > 1 || named.length + processOnly.length !== docs.length) {
+        throw new Error("請選一份完整專案，或一份黑箱搭配一份分解圖");
+      }
+      if (processOnly.length && !named.length) {
+        if (!selected) throw new Error("請先選取要掛上分解圖的功能");
+        const children = parseProcessNodes(processOnly[0].file.text);
+        if (!confirm(`將此分解圖掛到 ${selected.name} 下方？原子圖將被取代。`)) return;
+        const nextNode = childDiagramNode(selected.id);
+        commit(
+          (current) => attachProcess(current, selected.id, children),
+          nextNode,
+          null
+        );
+        setStatus(`已將分解圖掛到 ${selected.name}`);
+        return;
+      }
+      if (named.length === 1 && processOnly.length === 1) {
+        const context = parseImportedYaml([named[0].file]);
+        const next = attachProcess(context, "A0", parseProcessNodes(processOnly[0].file.text));
+        replaceModel(next);
+        return;
+      }
+      replaceModel(parseImportedYaml(payload));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "YAML 匯入失敗");
+      setError(err instanceof Error ? `無法匯入：${err.message}` : "YAML 匯入失敗");
     }
   }
 
-  async function exportPng() {
+  function promptNames(split: boolean) {
+    if (!selected) return;
+    const targetNode = split ? childDiagramNode(selected.id) : diagram.node;
+    const existing = model.diagrams[targetNode]?.activities.length ?? 0;
+    if (existing >= 7) return;
+    const names = prompt(
+      "各功能名稱請用全形逗號「，」隔開，最多共 7 項",
+      split ? "子功能一，子功能二" : "新功能"
+    );
+    if (!names) return;
+    const list = names.split("，").map((item) => item.trim()).filter(Boolean);
+    if (!list.length || existing + list.length > 7) {
+      alert("請檢查功能數量");
+      return;
+    }
+    if (split) {
+      commit(
+        (current) =>
+          attachProcess(
+            current,
+            selected.id,
+            list.map((name) => ({
+              name,
+              description: "",
+              note: "",
+              inputs: [],
+              controls: [],
+              outputs: [],
+              mechanisms: [],
+              process: [],
+            }))
+          ),
+        targetNode,
+        null
+      );
+      return;
+    }
+    if (diagram.node === "A-0") return;
+    commit((current) => addNamedProcesses(current, diagram.node, list), diagram.node, null);
+  }
+
+  function deleteSelected() {
+    if (!selected || diagram.node === "A-0") return;
+    if (!confirm("刪除此功能及全部子層，後續編號會遞補。")) return;
+    const next = removeProcess(model, diagram.node, selected.id);
+    const remain = next.diagrams[diagram.node]?.activities ?? [];
+    if (!remain.length) {
+      const parent = parentDiagramNode(diagram.node) ?? "A-0";
+      commit(() => next, parent, parent === "A-0" ? "A0" : diagram.node);
+      return;
+    }
+    commit(() => next, diagram.node, remain[0]?.id ?? null);
+  }
+
+  async function exportCurrent() {
+    if (!guardDirty()) return;
+    const base = layerBaseName(diagram.node);
     try {
-      const blob = await svgToPngBlob(svg);
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `${model.systemName}-${diagram.node}.png`;
-      link.click();
-      URL.revokeObjectURL(url);
+      if (exportFormat === "Markdown") {
+        await deliver(currentLayerFiles(model, diagram.node));
+        return;
+      }
+      if (exportFormat === "zip") {
+        downloadBlob(`${base}.zip`, makeZip(currentLayerFiles(model, diagram.node)));
+        setStatus(`已下載 ${base}.zip`);
+        return;
+      }
+      if (exportFormat === "SVG") {
+        await deliver([[`${base}.svg`, svg]]);
+        return;
+      }
+      if (exportFormat === "PNG") {
+        const blob = await svgToPngBlob(svg);
+        downloadBlob(`${base}.png`, blob);
+        setStatus(`已下載 ${base}.png`);
+        return;
+      }
+      if (exportFormat === "本層 YAML") {
+        await deliver([[`${base}.yaml`, layerYaml(model, diagram.node)]]);
+        return;
+      }
+      if (exportFormat === "DOT") {
+        await deliver([[`${base}.dot`, layerDot(model, diagram.node)]]);
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "PNG 匯出失敗");
+      setError(err instanceof Error ? err.message : "匯出失敗");
     }
   }
 
-  const yamlText =
-    yamlTab === "a-0"
-      ? dumpAMinus0Yaml(model)
-      : yamlTab === "child" && model.diagrams.A0
-        ? dumpDecompositionYaml(model, diagram.node === "A-0" ? "A0" : diagram.node)
-        : dumpCombinedYaml(model);
+  async function deliver(files: [string, string][]) {
+    if (!folder) {
+      if (files.length === 1) {
+        downloadBlob(files[0][0], files[0][1]);
+        setStatus(`已下載 ${files[0][0]}`);
+        return;
+      }
+      setFolderInfo("請先選擇工作目錄，或下載保留相對路徑的 ZIP。");
+      setModal("folder");
+      return;
+    }
+    if (await putFiles(folder, files)) {
+      setStatus(`已儲存至 ${folder.name} ／ ${files.map((item) => item[0]).join("、")}`);
+    }
+  }
+
+  async function chooseFolder() {
+    if (!canPickDirectory()) {
+      setFolderInfo("請用 Chrome 或 Edge 直接開啟，或使用 ZIP。");
+      return;
+    }
+    try {
+      const handle = await window.showDirectoryPicker?.({ mode: "readwrite", id: "idef0-work" });
+      if (!handle) return;
+      setFolder(handle);
+      try {
+        await folderStore("write", handle);
+        setFolderInfo("已設定工作目錄。");
+      } catch {
+        setFolderInfo("本次可用，但瀏覽器無法記住此目錄。");
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setFolderInfo("已取消。");
+      } else {
+        setFolderInfo("未取得資料夾權限，請改選其他目錄或下載 ZIP。");
+      }
+    }
+  }
+
+  async function forgetFolder() {
+    setFolder(null);
+    try {
+      await folderStore("write", null);
+      setFolderInfo("已取消指定，原有檔案仍保留。");
+    } catch {
+      setFolderInfo("本次已取消指定，無法清除儲存的設定。");
+    }
+  }
+
+  function planningFiles(): [string, string][] {
+    const markdown = renderPlanningDocument({ ...model, proposal: plan });
+    const pics = listDiagramNodes(model).map((item) => [
+      `imgs/${layerBaseName(item)}.svg`,
+      renderDiagramSvg(model, item),
+    ] as [string, string]);
+    return [[PLANNING_DOCUMENT_FILENAME, markdown], ...pics];
+  }
+
+  async function makeProposal(mode: 1 | 2 | 3) {
+    const meta: ProposalMeta = {};
+    for (const [key] of PLAN_LABELS) {
+      const value = plan[key]?.trim();
+      if (value) meta[key] = value;
+    }
+    if (JSON.stringify(meta) !== JSON.stringify(model.proposal ?? {})) {
+      commit((current) => ({ ...current, proposal: meta }));
+    }
+    const files = planningFiles();
+    if (mode === 3) {
+      setPlanText(files[0][1]);
+      setPlanStatus(`共 ${files.length - 1} 張圖。附註會納入文件，分享前請確認內容。`);
+      return;
+    }
+    if (mode === 2) {
+      downloadBlob("系統企劃書.zip", makeZip(files));
+      setPlanStatus("已建立 ZIP，請解壓縮後開啟 Markdown。");
+      return;
+    }
+    try {
+      let dir = folder;
+      if (!dir) {
+        if (!canPickDirectory()) {
+          setPlanStatus("此環境無法指定目錄，請改用「下載 ZIP（含圖）」。");
+          return;
+        }
+        dir = (await window.showDirectoryPicker?.({ mode: "readwrite", id: "idef0-work" })) ?? null;
+        if (!dir) return;
+        setFolder(dir);
+        try {
+          await folderStore("write", dir);
+        } catch {
+          // Directory can still be used for this session.
+        }
+      }
+      if (await putFiles(dir, files)) {
+        setPlanStatus(`已寫入 ${dir.name} ／ ${PLANNING_DOCUMENT_FILENAME} 及 ${files.length - 1} 張 SVG。`);
+      } else {
+        setPlanStatus("已取消覆寫。");
+      }
+    } catch (err) {
+      const name = err instanceof DOMException ? err.name : "";
+      setPlanStatus(name === "AbortError" ? "已取消。" : `未完成。${err instanceof Error ? err.message : ""} 可改用 ZIP。`);
+    }
+  }
+
+  function downloadPlanning() {
+    if (!guardDirty()) return;
+    downloadBlob(
+      PLANNING_DOCUMENT_FILENAME,
+      renderPlanningDocument(model),
+      "text/markdown;charset=utf-8"
+    );
+    setStatus(`已下載 ${PLANNING_DOCUMENT_FILENAME}`);
+  }
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.shiftKey) {
+        return;
+      }
+      if (modal) return;
+      const field = JUMP_FIELDS[event.key.toLowerCase()];
+      const target = event.target as HTMLElement | null;
+      const editing = Boolean(target?.closest("input,textarea,select,[contenteditable]"));
+      if (field && !event.repeat && (event.altKey || !editing)) {
+        event.preventDefault();
+        focusEditorField(field);
+        return;
+      }
+      if (dirty && event.key === "Escape") {
+        setDraft(draftFrom(selected));
+        setDirty(false);
+        setStatus("已放棄欄位修改");
+      }
+    }
+    function onBeforeUnload(event: BeforeUnloadEvent) {
+      if (!dirtyRef.current) return;
+      event.preventDefault();
+      event.returnValue = "";
+    }
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+    };
+  }, [dirty, focusEditorField, modal, selected]);
+
+
+  const treeButtons = [];
+  treeButtons.push(
+    <button
+      key="A-0"
+      type="button"
+      className={node === "A-0" ? "active" : ""}
+      onClick={() => nav("A-0", "A0")}
+    >
+      A-0　系統黑箱
+    </button>
+  );
+  function walk(activityId: string, depth: number) {
+    const child = childDiagramNode(activityId);
+    const childDiagram = model.diagrams[child];
+    if (!childDiagram) return;
+    const count = countDiagramIssues(model, child);
+    const parent = findActivity(model, activityId)?.activity;
+    treeButtons.push(
+      <button
+        key={child}
+        type="button"
+        className={node === child ? "active" : ""}
+        style={{ paddingLeft: 8 + depth * 12 }}
+        onClick={() => nav(child)}
+      >
+        {child}　{parent?.name || childDiagram.title}
+        {count ? ` · ${count}` : ""}
+      </button>
+    );
+    for (const activity of childDiagram.activities) walk(activity.id, depth + 1);
+  }
+  walk("A0", 1);
 
   return (
-    <div className="idef0-studio">
-      <div className="idef0-toolbar">
-        <div className="idef0-toolbar-group">
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              replaceModel(loadSampleModel(), "A-0");
-              setSelectedId("A0");
-              setNotice("已載入閩音詩詞MV産生器範例");
-            }}
-          >
-            載入範例
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={() => {
-              replaceModel(createBlankModel("新系統"), "A-0");
-              setSelectedId("A0");
-              setNotice("已建立空白 A-0 黑箱");
-            }}
-          >
-            空白模型
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => fileRef.current?.click()}
-          >
-            匯入 YAML
-          </Button>
-          <input
-            ref={fileRef}
-            className="file-input-proxy"
-            type="file"
-            accept=".yaml,.yml,text/yaml"
-            multiple
-            onChange={(event) => {
-              void onImportFiles(event.target.files);
-              event.target.value = "";
-            }}
-          />
-        </div>
-        <div className="idef0-toolbar-group">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => downloadText("a-0.yaml", dumpAMinus0Yaml(model), "text/yaml")}
-          >
-            匯出 a-0.yaml
-          </Button>
-          {model.diagrams.A0 ? (
-            <Button
+    <div className="workbench">
+      <header className="wb-header">
+        <strong className="wb-logo">IDEF0</strong>
+        <b>功能解構工作臺</b>
+        <span className="wb-status">{status}</span>
+        <button type="button" onClick={() => {
+          if (!guardDirty()) return;
+          const name = prompt("系統名稱");
+          if (name?.trim()) replaceModel(createBlankModel(name.trim()));
+        }}>新建</button>
+        <button type="button" onClick={() => {
+          if (!guardDirty()) return;
+          replaceModel(loadSampleModel());
+        }}>範例</button>
+        <button type="button" onClick={() => fileRef.current?.click()}>匯入 YAML</button>
+        <input
+          ref={fileRef}
+          hidden
+          multiple
+          type="file"
+          accept=".yaml,.yml,.json"
+          onChange={(event) => {
+            void onImportFiles(event.target.files);
+            event.target.value = "";
+          }}
+        />
+        <button type="button" onClick={() => {
+          if (!guardDirty()) return;
+          setSourceText(dumpProjectYaml(model));
+          setModal("source");
+        }}>編輯原始碼</button>
+        <button type="button" className="go" onClick={() => {
+          if (!guardDirty()) return;
+          void deliver([["專案.yaml", dumpProjectYaml(model)]]);
+        }}>儲存專案</button>
+        <button type="button" className="go" onClick={downloadPlanning}>匯出企統企劃書</button>
+        <button
+          type="button"
+          className="folder-btn"
+          title={folder ? `目前目錄：${folder.name}（按此變更）` : "設定匯出位置"}
+          onClick={() => {
+            setFolderInfo(
+              canPickDirectory()
+                ? ""
+                : "目前的預覽或瀏覽器可能無法選取目錄。請下載後用 Chrome 或 Edge 開啟，或下載 ZIP。"
+            );
+            setModal("folder");
+          }}
+        >
+          {folder ? `工作目錄 · ${folder.name}` : "設定工作目錄"}
+        </button>
+        <button type="button" onClick={() => setModal("help")}>使用說明</button>
+        <button type="button" onClick={() => {
+          if (!guardDirty()) return;
+          setPlan(model.proposal ?? {});
+          setPlanStatus(folder ? `目前目錄　${folder.name}` : "寫入時可選取資料夾，或直接下載 ZIP。");
+          setPlanText("");
+          setModal("proposal");
+        }}>製作《系統企劃書》</button>
+      </header>
+
+      {error ? <p className="wb-error">{error}</p> : null}
+
+      <main className="wb-main">
+        <aside className="wb-tree">
+          <h3>模型階層</h3>
+          {treeButtons}
+          <small>分解圖共 {totalDecompositionIssues(model)} 項提醒</small>
+          <hr />
+          <h3>本圖功能</h3>
+          {diagram.activities.map((activity) => (
+            <button
+              key={activity.id}
               type="button"
-              size="sm"
-              variant="outline"
-              onClick={() =>
-                downloadText("a0.yaml", dumpDecompositionYaml(model, "A0"), "text/yaml")
-              }
+              className={activity.id === selected?.id ? "active" : ""}
+              onClick={() => {
+                if (!guardDirty()) return;
+                setSelectedId(activity.id);
+              }}
             >
-              匯出 a0.yaml
-            </Button>
+              {activityLabel(diagram.node, activity)}　{activity.name}
+            </button>
+          ))}
+          {diagram.node !== "A-0" && diagram.activities.length < 7 ? (
+            <button type="button" className="go" onClick={() => {
+              if (!guardDirty()) return;
+              promptNames(false);
+            }}>＋ 新增功能</button>
           ) : null}
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() =>
-              downloadText(
-                `${model.systemName}-${diagram.node}.svg`,
-                svg,
-                "image/svg+xml"
-              )
-            }
-          >
-            匯出 SVG
-          </Button>
-          <Button type="button" size="sm" onClick={() => void exportPng()}>
-            匯出 PNG
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() =>
-              downloadText(
-                PLANNING_DOCUMENT_FILENAME,
-                renderPlanningDocument(model),
-                "text/markdown;charset=utf-8"
-              )
-            }
-          >
-            匯出企統企劃書
-          </Button>
-        </div>
-      </div>
-
-      {notice ? <p className="idef0-notice">{notice}</p> : null}
-      {error ? <p className="error">{error}</p> : null}
-
-      <div className="idef0-workspace">
-        <section className="idef0-canvas-wrap" aria-label="IDEF0 圖面">
-          <div className="idef0-canvas-head">
-            <strong>{diagramTitle(model, diagram.node)}</strong>
-            <span>點選方塊編輯；分解後可從分解樹進入下一層</span>
-          </div>
-          <div
-            className="idef0-canvas"
-            onClick={(event) => {
-              const target = (event.target as HTMLElement).closest("[data-activity]");
-              const id = target?.getAttribute("data-activity");
-              if (id) setSelectedId(id);
-            }}
-            onDoubleClick={(event) => {
-              const target = (event.target as HTMLElement).closest("[data-activity]");
-              const id = target?.getAttribute("data-activity");
-              if (!id) return;
-              const child = childDiagramNode(id);
-              if (model.diagrams[child]) {
-                setNode(child);
-                setSelectedId(model.diagrams[child].activities[0]?.id ?? null);
-              }
-            }}
-            dangerouslySetInnerHTML={{ __html: svg }}
-          />
-        </section>
-
-        <aside className="idef0-tree" aria-label="IDEF0 節點樹">
-          <h2>分解樹</h2>
-          <ul>
-            {listDiagramNodes(model).map((item) => (
-              <li key={item}>
-                <button
-                  type="button"
-                  className={item === diagram.node ? "active" : ""}
-                  onClick={() => {
-                    setNode(item);
-                    setSelectedId(model.diagrams[item]?.activities[0]?.id ?? null);
-                  }}
-                >
-                  {diagramTitle(model, item)}
-                </button>
-                <ul>
-                  {model.diagrams[item]?.activities.map((activity) => (
-                    <li key={activity.id}>
-                      <button
-                        type="button"
-                        className={
-                          item === diagram.node && activity.id === selected?.id
-                            ? "active"
-                            : ""
-                        }
-                        onClick={() => {
-                          setNode(item);
-                          setSelectedId(activity.id);
-                        }}
-                      >
-                        {activity.id} {activity.name || "未命名"}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </li>
-            ))}
-          </ul>
-          {selected ? (
-            <div className="idef0-tree-actions">
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                onClick={() => {
-                  const child = childDiagramNode(selected.id);
-                  if (!model.diagrams[child]) {
-                    const next = decomposeActivity(model, selected.id, 3);
-                    replaceModel(next, child);
-                    setSelectedId(next.diagrams[child]?.activities[0]?.id ?? null);
-                    setNotice(`已將 ${selected.id} 分解為下一層圖 ${child}`);
-                    return;
-                  }
-                  setNode(child);
-                  setSelectedId(model.diagrams[child].activities[0]?.id ?? null);
-                }}
-              >
-                {model.diagrams[childDiagramNode(selected.id)]
-                  ? `開啟 ${childDiagramNode(selected.id)}`
-                  : `分解 ${selected.id}`}
-              </Button>
-              {diagram.node !== "A-0" ? (
-                <>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setModel((current) => addProcess(current, diagram.node))}
-                  >
-                    新增子功能
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={diagram.activities.length <= 2}
-                    onClick={() => {
-                      setModel((current) =>
-                        removeProcess(current, diagram.node, selected.id)
-                      );
-                      setSelectedId(null);
-                    }}
-                  >
-                    刪除選取
-                  </Button>
-                </>
-              ) : null}
-            </div>
-          ) : null}
+          <hr />
+          <button type="button" onClick={() => setModal("matrix")}>查看介面清單</button>
         </aside>
 
-        <aside className="idef0-inspector" aria-label="活動編輯">
+        <section className="wb-center">
+          <div className="wb-bar">
+            <button type="button" onClick={undo}>↶ 復原</button>
+            <b className="wb-title">{diagram.node} · {diagram.node === "A-0" ? "系統黑箱" : "功能分解"}</b>
+            <button type="button" onClick={() => zoomBy(1 / 1.2)}>−</button>
+            <button type="button" onClick={fitWidth}>適寬</button>
+            <button type="button" onClick={fitPage}>適頁</button>
+            <button type="button" onClick={() => zoomBy(1.2)}>＋</button>
+            <select value={exportFormat} onChange={(event) => setExportFormat(event.target.value)}>
+              <option>SVG</option>
+              <option>PNG</option>
+              <option>DOT</option>
+              <option value="Markdown">Markdown + SVG</option>
+              <option value="zip">Markdown + SVG（ZIP）</option>
+              <option>本層 YAML</option>
+            </select>
+            <button type="button" onClick={() => void exportCurrent()}>匯出</button>
+          </div>
+          <div
+            className={`wb-paper${panning ? " panning" : ""}`}
+            ref={paperRef}
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              const hit = (event.target as HTMLElement).closest("[data-activity]");
+              dragRef.current = {
+                pointerId: event.pointerId,
+                startX: event.clientX,
+                startY: event.clientY,
+                panX: panRef.current.x,
+                panY: panRef.current.y,
+                moved: false,
+                activityId: hit?.getAttribute("data-activity") ?? null,
+              };
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }}
+            onPointerMove={(event) => {
+              const drag = dragRef.current;
+              if (!drag || drag.pointerId !== event.pointerId) return;
+              const dx = event.clientX - drag.startX;
+              const dy = event.clientY - drag.startY;
+              if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+              drag.moved = true;
+              setPanning(true);
+              setFitMode(null);
+              setPan({ x: drag.panX + dx, y: drag.panY + dy });
+            }}
+            onPointerUp={(event) => {
+              const drag = dragRef.current;
+              if (!drag || drag.pointerId !== event.pointerId) return;
+              dragRef.current = null;
+              setPanning(false);
+              if (drag.moved) {
+                skipClickRef.current = true;
+                return;
+              }
+              const id =
+                drag.activityId ??
+                (document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null)
+                  ?.closest("[data-activity]")
+                  ?.getAttribute("data-activity") ??
+                null;
+              if (!id) return;
+              if (!guardDirty()) return;
+              setSelectedId(id);
+            }}
+            onPointerCancel={() => {
+              dragRef.current = null;
+              setPanning(false);
+            }}
+            onClick={(event) => {
+              if (skipClickRef.current) {
+                skipClickRef.current = false;
+                event.preventDefault();
+              }
+            }}
+            onDoubleClick={(event) => {
+              const id =
+                (document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null)
+                  ?.closest("[data-activity]")
+                  ?.getAttribute("data-activity") ?? null;
+              if (!id) return;
+              const child = childDiagramNode(id);
+              if (model.diagrams[child]) nav(child);
+            }}
+          >
+            <div
+              className="wb-svg"
+              style={{
+                width: diagramSize.width,
+                height: diagramSize.height,
+                transform: `translate(${pan.x}px, ${pan.y}px) scale(${viewScale})`,
+              }}
+              dangerouslySetInnerHTML={{ __html: svg }}
+            />
+          </div>
+          <div className="wb-bar wb-quick-bar">
+            <div className="wb-quick" role="group" aria-label="快速定位欄位">
+              <button type="button" data-field="inputs" className={focusField === "inputs" ? "on" : ""} style={{ color: "#235da6" }} title="定位至輸入（編輯時用 Alt + I）" onClick={() => focusEditorField("inputs")}><kbd>I</kbd> 輸入</button>
+              <button type="button" data-field="outputs" className={focusField === "outputs" ? "on" : ""} style={{ color: "#6245a2" }} title="定位至輸出（編輯時用 Alt + O）" onClick={() => focusEditorField("outputs")}><kbd>O</kbd> 輸出</button>
+              <button type="button" data-field="controls" className={focusField === "controls" ? "on" : ""} style={{ color: "#a35a09" }} title="定位至控制（編輯時用 Alt + C）" onClick={() => focusEditorField("controls")}><kbd>C</kbd> 控制</button>
+              <button type="button" data-field="mechanisms" className={focusField === "mechanisms" ? "on" : ""} style={{ color: "#067963" }} title="定位至機制（編輯時用 Alt + M）" onClick={() => focusEditorField("mechanisms")}><kbd>M</kbd> 機制</button>
+              <button type="button" data-field="note" className={focusField === "note" ? "on" : ""} style={{ color: "#506176" }} title="定位至附註（編輯時用 Alt + N）" onClick={() => focusEditorField("note")}><kbd>N</kbd> 附註</button>
+            </div>
+            <small>● 分流　弧線跨越不相接</small>
+          </div>
+          <div className="wb-audit">
+            <details open>
+              <summary>本圖檢核　{analysis.issues.length ? `${analysis.issues.length} 項提醒` : "✓ 未發現差異"}</summary>
+              {analysis.issues.map((issue, index) => (
+                <div className="issue" key={`${issue.msg}-${index}`}>
+                  {issue.msg}
+                  {issue.to ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!guardDirty() || !selected) return;
+                        commit((current) => applyIssueFix(current, diagram.node, selected.id, issue));
+                      }}
+                    >
+                      {issue.to === "parent" ? "補入上層" : `分配至 ${activityLabel(diagram.node, selected)}`}
+                    </button>
+                  ) : null}
+                </div>
+              ))}
+            </details>
+          </div>
+        </section>
+
+        <article className="wb-edit">
           {selected ? (
             <>
-              <h2>
-                {selected.id} {diagram.node === "A-0" ? "黑箱" : "活動"}
-              </h2>
-              <label className="field-label" htmlFor="idef0-name">
-                名稱
-              </label>
+              <b>{activityLabel(diagram.node, selected)}　功能定義</b>
+              <h3>功能名稱</h3>
               <input
-                id="idef0-name"
-                className="idef0-input"
-                value={selected.name}
-                onChange={(event) =>
-                  patchSelected((activity) => ({
-                    ...activity,
-                    name: event.target.value,
-                  }))
-                }
+                id="name"
+                value={draft.name}
+                onChange={(event) => {
+                  setDraft((current) => ({ ...current, name: event.target.value }));
+                  setDirty(true);
+                  setStatus("修改尚未套用");
+                }}
               />
-              <label className="field-label" htmlFor="idef0-desc">
-                說明
-              </label>
+              <small>說明</small>
               <textarea
-                id="idef0-desc"
-                className="idef0-textarea"
-                value={selected.description}
-                onChange={(event) =>
-                  patchSelected((activity) => ({
-                    ...activity,
-                    description: event.target.value,
-                  }))
-                }
+                id="desc"
+                value={draft.description}
+                onChange={(event) => {
+                  setDraft((current) => ({ ...current, description: event.target.value }));
+                  setDirty(true);
+                  setStatus("修改尚未套用");
+                }}
               />
-              {ICOM_KINDS.map((kind) => (
-                <IcomEditor
-                  key={kind}
-                  kind={kind}
-                  items={itemsOf(selected, kind)}
-                  onChange={(items) =>
-                    patchSelected((activity) => withItems(activity, kind, items))
-                  }
-                />
-              ))}
-              {unusedMechanisms.length > 0 ? (
-                <div className="idef0-unused">
-                  <p>上層尚未下放的機制</p>
-                  <div>
-                    {unusedMechanisms.map((item) => (
-                      <button
-                        key={item.name}
-                        type="button"
-                        onClick={() =>
-                          patchSelected((activity) => ({
-                            ...activity,
-                            mechanisms: [...activity.mechanisms, item],
-                          }))
-                        }
-                      >
-                        指派 {itemLabel(item)}
-                      </button>
-                    ))}
-                  </div>
+              <hr />
+              <small>每行一項，格式為 名稱 | 型別<br />同名輸出自動接到輸入或控制</small>
+              {(
+                [
+                  ["inputs", "I 輸入", "#235da6"],
+                  ["outputs", "O 輸出", "#6245a2"],
+                  ["controls", "C 控制", "#a35a09"],
+                  ["mechanisms", "M 機制", "#067963"],
+                ] as [keyof Draft, string, string][]
+              ).map(([field, label, color]) => (
+                <div key={field}>
+                  <h3 style={{ color }}>
+                    <label htmlFor={field}>{label}</label>
+                  </h3>
+                  <textarea
+                    id={field}
+                    rows={2}
+                    value={draft[field]}
+                    onFocus={() => setFocusField(field)}
+                    onChange={(event) => {
+                      setDraft((current) => ({ ...current, [field]: event.target.value }));
+                      setDirty(true);
+                      setStatus("修改尚未套用");
+                    }}
+                  />
                 </div>
+              ))}
+              <h3 style={{ color: "#506176" }}>
+                <label htmlFor="note">N 附註</label>
+              </h3>
+              <textarea
+                id="note"
+                rows={4}
+                placeholder="自由文字，可分行記錄"
+                value={draft.note}
+                onFocus={() => setFocusField("note")}
+                onChange={(event) => {
+                  setDraft((current) => ({ ...current, note: event.target.value }));
+                  setDirty(true);
+                  setStatus("修改尚未套用");
+                }}
+              />
+              <button type="button" className="go" onClick={applyEdit}>套用修改</button>{" "}
+              <button
+                type="button"
+                onClick={() => {
+                  if (!guardDirty() || !selected) return;
+                  if (hasChild) nav(childNode);
+                  else promptNames(true);
+                }}
+              >
+                {hasChild ? "進入子圖" : "分解功能"}
+              </button>
+              {diagram.node !== "A-0" ? (
+                <>
+                  <hr />
+                  <button type="button" onClick={() => {
+                    if (!guardDirty()) return;
+                    deleteSelected();
+                  }}>刪除功能</button>
+                </>
               ) : null}
             </>
           ) : (
             <p>請選取一個活動方塊。</p>
           )}
-        </aside>
-      </div>
+        </article>
+      </main>
 
-      <section className="idef0-verify" aria-label="邊界驗證">
-        <h2>上下層 ICOM 邊界驗證</h2>
-        <ul>
-          {issues.map((issue) => (
-            <li key={`${issue.code}-${issue.message}`} className={`sev-${issue.severity}`}>
-              {issue.message}
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <section className="idef0-export" aria-label="文字圖語法">
-        <div className="idef0-export-tabs">
-          <button
-            type="button"
-            className={yamlTab === "a-0" ? "active" : ""}
-            onClick={() => setYamlTab("a-0")}
-          >
-            a-0.yaml
-          </button>
-          <button
-            type="button"
-            className={yamlTab === "child" ? "active" : ""}
-            onClick={() => setYamlTab("child")}
-          >
-            分解 YAML
-          </button>
-          <button
-            type="button"
-            className={yamlTab === "model" ? "active" : ""}
-            onClick={() => setYamlTab("model")}
-          >
-            完整模型
-          </button>
-        </div>
-        <textarea className="idef0-code" readOnly value={yamlText} />
-        <div className="idef0-export-tabs" role="group" aria-label="Mermaid 方向">
-          <button
-            type="button"
-            className={mermaidDirection === "TD" ? "active" : ""}
-            onClick={() => setMermaidDirection("TD")}
-          >
-            Mermaid 向下
-          </button>
-          <button
-            type="button"
-            className={mermaidDirection === "LR" ? "active" : ""}
-            onClick={() => setMermaidDirection("LR")}
-          >
-            Mermaid 向右
-          </button>
-        </div>
-        <textarea className="idef0-code" readOnly value={mermaidText} />
-        <div className="idef0-toolbar-group">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              void navigator.clipboard.writeText(renderDiagramDot(model, diagram.node));
-              setNotice("已複製 Graphviz DOT");
-            }}
-          >
-            複製 DOT
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              void navigator.clipboard.writeText(
-                "```mermaid\n" + mermaidText + "```\n"
-              );
-              setNotice(
-                mermaidDirection === "TD"
-                  ? "已複製向下排列的 Mermaid"
-                  : "已複製向右排列的 Mermaid"
-              );
-            }}
-          >
-            複製 Mermaid
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              void navigator.clipboard.writeText(yamlText);
-              setNotice("已複製 YAML");
-            }}
-          >
-            複製 YAML
-          </Button>
-        </div>
-      </section>
-    </div>
-  );
-}
-
-function IcomEditor({
-  kind,
-  items,
-  onChange,
-}: {
-  kind: IcomKind;
-  items: IcomItem[];
-  onChange: (items: IcomItem[]) => void;
-}) {
-  return (
-    <div className={`idef0-icom idef0-icom-${kind}`}>
-      <div className="idef0-icom-head">
-        <strong>{ICOM_LABEL[kind]}</strong>
-        <button
-          type="button"
-          onClick={() => onChange([...items, { name: "", type: "" }])}
+      {modal ? (
+        <dialog
+          className="wb-modal"
+          ref={dialogRef}
+          onClose={() => setModal(null)}
         >
-          新增
-        </button>
-      </div>
-      {items.length === 0 ? <p className="field-note">尚未列出</p> : null}
-      {items.map((item, index) => (
-        <div className="idef0-icom-row" key={`${kind}-${index}`}>
-          <input
-            className="idef0-input"
-            placeholder="名稱"
-            value={item.name}
-            onChange={(event) => {
-              const next = items.map((entry, itemIndex) =>
-                itemIndex === index ? { ...entry, name: event.target.value } : entry
-              );
-              onChange(next);
-            }}
-          />
-          <input
-            className="idef0-input"
-            placeholder="型別"
-            value={item.type}
-            onChange={(event) => {
-              const next = items.map((entry, itemIndex) =>
-                itemIndex === index ? { ...entry, type: event.target.value } : entry
-              );
-              onChange(next);
-            }}
-          />
-          <button
-            type="button"
-            onClick={() => onChange(items.filter((_, itemIndex) => itemIndex !== index))}
-          >
-            刪
-          </button>
-        </div>
-      ))}
+          <button type="button" className="wb-close" onClick={() => setModal(null)}>關閉</button>
+          {modal === "source" ? (
+            <>
+              <h2>全專案 YAML</h2>
+              <textarea
+                id="src"
+                spellCheck={false}
+                value={sourceText}
+                onChange={(event) => setSourceText(event.target.value)}
+              />
+              <button
+                type="button"
+                className="go"
+                onClick={() => {
+                  try {
+                    const next = projectToModel(parseProjectTree(sourceText));
+                    setModal(null);
+                    commit(() => next, next.diagrams.A0 ? "A0" : "A-0", "A0");
+                  } catch (err) {
+                    alert(err instanceof Error ? err.message : "無法套用原始碼");
+                  }
+                }}
+              >
+                套用並重新繪圖
+              </button>
+            </>
+          ) : null}
+          {modal === "matrix" ? (
+            <>
+              <h2>本層介面清單</h2>
+              <pre>{layerInterfaceMarkdown(model, diagram.node)}</pre>
+            </>
+          ) : null}
+          {modal === "help" ? (
+            <>
+              <h2>從黑箱到單元程式</h2>
+              <ol>
+                <li>點圖下方的按鈕或在欄位外按 I、O、C、M、N，游標會移至欄位末端。編輯中可用 Alt 加字母切換，也可按 Tab 移至下一欄。附註隨 YAML 儲存，不參與連線及檢核。</li>
+                <li>按「新建」，在 A-0 定義全系統。右欄每行填一個介面，例如「漢字注音工作表 | Excel檔案」。編輯後先按「套用修改」再切換。</li>
+                <li>按「分解功能」，用全形逗號分隔 2 至 7 個功能名稱。點方塊選取，從下方檢核列分配上層介面。可再向下分解。</li>
+                <li>同層輸出與其他功能的輸入或控制同名即連線。型別不同會提醒。外部輸出若也供內部使用，請在上層明列。多個來源請用不同名稱區分。</li>
+                <li>範例中選 A2，分配語音合成器。A3 分配字幕合成器，A4 分配影片合成器。試在 A2 加入控制「語速」，再按「補入上層」。</li>
+                <li>儲存專案可保留所有層次。匯入時選完整專案，或同選 a-0.yaml 和 a0.yaml。單選 process 檔會掛在選取的功能下。本層 YAML 僅匯出一層。編號按排列重建，註解、額外欄位與原排版不保留。</li>
+                <li>請使用可信任的簡單 YAML。自動暫存依瀏覽器而定，關閉前請另存。圓點是分流，弧線代表跨線不相接。I、C、O、M 編號依上層排列，問號表示上層未列。密集標籤或回饋線可能交疊，可查介面清單。按「匯出企統企劃書」可下載「系統企劃書.md」，內含 Graphviz 附錄。按「製作《系統企劃書》」可預覽、下載 ZIP 或寫入工作目錄。按「設定工作目錄」選取資料夾。Markdown + SVG 會在目錄建立本層 .md 並將圖存入 imgs，圖檔路徑相對於 .md。若使用 ZIP，請先解壓縮。</li>
+              </ol>
+              <small>IDEF0 工作臺 · 依 1.4 參考介面修訂</small>
+            </>
+          ) : null}
+          {modal === "folder" ? (
+            <>
+              <h2>工作目錄</h2>
+              <p>目前位置　<b>{folder?.name || "尚未選取"}</b></p>
+              <button type="button" className="go" onClick={() => void chooseFolder()}>選擇資料夾</button>{" "}
+              {folder ? <button type="button" onClick={() => void forgetFolder()}>取消指定</button> : null}
+              <p className="wb-warn">{folderInfo}</p>
+              <p>在 Windows 資料夾選擇視窗按 Alt + D，貼上完整路徑，按 Enter 後選取該資料夾。此處只顯示資料夾名稱。重新開啟時，瀏覽器可能再次要求授權。</p>
+              <hr />
+              <h3>本層 Markdown 與 SVG</h3>
+              <pre>{`${folder?.name || "工作目錄"}/${layerBaseName(diagram.node)}.md\n${folder?.name || "工作目錄"}/imgs/${layerBaseName(diagram.node)}.svg`}</pre>
+              <p>Markdown 使用 <code>./imgs/{layerBaseName(diagram.node)}.svg</code>。如需搬移，請連同 imgs 一起移動。其他格式與專案檔也會存入工作目錄。</p>
+              <button type="button" className="go" disabled={!folder} onClick={() => void deliver(currentLayerFiles(model, diagram.node))}>匯出本層 Markdown 與 SVG</button>{" "}
+              <button type="button" onClick={() => downloadBlob(`${layerBaseName(diagram.node)}.zip`, makeZip(currentLayerFiles(model, diagram.node)))}>下載 ZIP</button>
+            </>
+          ) : null}
+          {modal === "proposal" ? (
+            <>
+              <h2>製作《系統企劃書》</h2>
+              <p>彙整整個專案。一鍵匯出仍使用「匯出企統企劃書」，檔名為「系統企劃書.md」，並保留 Graphviz 附錄。此處可預覽原文、下載含圖 ZIP，或寫入工作目錄。</p>
+              <details>
+                <summary>補充企劃資料（選填）</summary>
+                <p>產生時一併記入目前模型。若要保留，請另按「儲存專案」。</p>
+                {PLAN_LABELS.map(([key, label]) => (
+                  <label key={key}>
+                    {label}
+                    <textarea
+                      rows={2}
+                      value={plan[key] ?? ""}
+                      onChange={(event) => setPlan((current) => ({ ...current, [key]: event.target.value }))}
+                    />
+                  </label>
+                ))}
+              </details>
+              <p role="status">{planStatus}</p>
+              <div className="wb-bar">
+                <button type="button" className="go" onClick={() => void makeProposal(1)}>寫入工作目錄</button>
+                <button type="button" onClick={() => void makeProposal(2)}>下載 ZIP（含圖）</button>
+                <button type="button" onClick={() => void makeProposal(3)}>預覽 Markdown 原文</button>
+                <button type="button" onClick={downloadPlanning}>匯出企統企劃書</button>
+              </div>
+              <pre className="plan-text">{planText}</pre>
+            </>
+          ) : null}
+        </dialog>
+      ) : null}
     </div>
   );
 }

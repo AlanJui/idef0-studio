@@ -229,6 +229,18 @@ export function renderPlanningDocument(model: Idef0Model): string {
   } else {
     lines.push("- 系統目的：模型尚未記載系統目的說明。");
   }
+  const proposal = model.proposal ?? {};
+  const planLabels: [keyof NonNullable<Idef0Model["proposal"]>, string][] = [
+    ["version", "文件版本"],
+    ["owner", "撰寫人或負責單位"],
+    ["audience", "使用對象與需求"],
+    ["benefit", "預期效益"],
+    ["scope", "範圍限制"],
+  ];
+  for (const [key, label] of planLabels) {
+    const value = proposal[key]?.trim();
+    if (value) lines.push(`- ${label}：${value}`);
+  }
   lines.push("");
 
   lines.push("## 2. 系統邊界");
@@ -244,6 +256,9 @@ export function renderPlanningDocument(model: Idef0Model): string {
       `- 黑箱說明：${textOrMissing(context.description, "尚未填寫")}`
     );
     lines.push(...icomLines(context));
+    if (context.note?.trim() || model.note?.trim()) {
+      lines.push(`- 系統附註：${(model.note || context.note || "").trim()}`);
+    }
     lines.push("");
     lines.push(
       "邊界項目即系統對外的輸入、控制、輸出與機制。下層若出現上層未列的邊界項目，會在後續章節列出。"
@@ -277,6 +292,9 @@ export function renderPlanningDocument(model: Idef0Model): string {
         lines.push(
           `- 說明：${textOrMissing(activity.description, "尚未填寫")}`
         );
+        if (activity.note?.trim()) {
+          lines.push(`- 附註：${activity.note.trim()}`);
+        }
         lines.push(...icomLines(activity));
         const childNode = childDiagramNode(activity.id);
         if (node !== "A-0" && model.diagrams[childNode]) {
@@ -382,6 +400,21 @@ export function renderPlanningDocument(model: Idef0Model): string {
     }
   }
   lines.push("");
+
+  const executionLabels: [keyof NonNullable<Idef0Model["proposal"]>, string][] = [
+    ["schedule", "執行階段與時程"],
+    ["resources", "人力與預算"],
+    ["acceptance", "驗收條件"],
+  ];
+  const execution = executionLabels.filter(([key]) => proposal[key]?.trim());
+  if (execution.length) {
+    lines.push("## 執行與驗收");
+    lines.push("");
+    for (const [key, label] of execution) {
+      lines.push(`- ${label}：${proposal[key]?.trim()}`);
+    }
+    lines.push("");
+  }
 
   lines.push("## 7. 模型完整度");
   lines.push("");
