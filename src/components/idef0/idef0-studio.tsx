@@ -41,6 +41,7 @@ import {
   PLANNING_DOCUMENT_FILENAME,
   renderPlanningDocument,
 } from "@/lib/idef0/render-planning-md";
+import { layoutDiagram } from "@/lib/idef0/layout";
 import { renderDiagramSvg } from "@/lib/idef0/render-svg";
 import { loadSampleModel } from "@/lib/idef0/sample";
 import type { Activity, IcomItem, Idef0Model, ProposalMeta } from "@/lib/idef0/types";
@@ -168,7 +169,10 @@ export function Idef0Studio() {
     draftFrom(loadSampleModel().diagrams["A-0"].activities[0] ?? null)
   );
   const [dirty, setDirty] = useState(false);
-  const [zoom, setZoom] = useState(1);
+  const [viewScale, setViewScale] = useState(1);
+  const [pan, setPan] = useState({ x: 16, y: 16 });
+  const [fitMode, setFitMode] = useState<"width" | "page" | null>("width");
+  const [panning, setPanning] = useState(false);
   const [exportFormat, setExportFormat] = useState("SVG");
   const [status, setStatus] = useState("本機已暫存");
   const [error, setError] = useState<string | null>(null);
@@ -193,7 +197,23 @@ export function Idef0Studio() {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const hydrated = useRef(false);
   const dirtyRef = useRef(false);
+  const viewScaleRef = useRef(1);
+  const panRef = useRef({ x: 16, y: 16 });
+  const fitModeRef = useRef<"width" | "page" | null>("width");
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    panX: number;
+    panY: number;
+    moved: boolean;
+    activityId: string | null;
+  } | null>(null);
+  const skipClickRef = useRef(false);
   dirtyRef.current = dirty;
+  viewScaleRef.current = viewScale;
+  panRef.current = pan;
+  fitModeRef.current = fitMode;
 
   const diagram = model.diagrams[node] ?? model.diagrams["A-0"];
   const selected =
@@ -204,6 +224,10 @@ export function Idef0Studio() {
     () => renderDiagramSvg(model, diagram.node, { selectedId: selected?.id }),
     [model, diagram.node, selected?.id]
   );
+  const diagramSize = useMemo(() => {
+    const layout = layoutDiagram(model, diagram.node);
+    return { width: layout.width, height: layout.height };
+  }, [model, diagram.node]);
   const analysis = useMemo(() => analyzeCurrent(model, diagram.node), [model, diagram.node]);
   const childNode = selected ? childDiagramNode(selected.id) : "";
   const hasChild = Boolean(selected && model.diagrams[childNode]);
@@ -283,6 +307,86 @@ export function Idef0Studio() {
     if (!modal && dialog.open) dialog.close();
   }, [modal]);
 
+  const applyView = useCallback((scale: number, nextPan: { x: number; y: number }, mode: "width" | "page" | null) => {
+    const clamped = Math.max(0.12, Math.min(6, scale));
+    setViewScale(clamped);
+    setPan(nextPan);
+    setFitMode(mode);
+  }, []);
+
+  const fitWidth = useCallback(() => {
+    const paper = paperRef.current;
+    if (!paper) return;
+    const pad = 16;
+    const availW = Math.max(40, paper.clientWidth - pad * 2);
+    const scale = availW / diagramSize.width;
+    applyView(scale, { x: pad, y: pad }, "width");
+  }, [applyView, diagramSize.width]);
+
+  const fitPage = useCallback(() => {
+    const paper = paperRef.current;
+    if (!paper) return;
+    const pad = 16;
+    const availW = Math.max(40, paper.clientWidth - pad * 2);
+    const availH = Math.max(40, paper.clientHeight - pad * 2);
+    const scale = Math.min(availW / diagramSize.width, availH / diagramSize.height);
+    applyView(
+      scale,
+      {
+        x: pad + (availW - diagramSize.width * scale) / 2,
+        y: pad + (availH - diagramSize.height * scale) / 2,
+      },
+      "page"
+    );
+  }, [applyView, diagramSize.height, diagramSize.width]);
+
+  const zoomAt = useCallback((nextScale: number, originX: number, originY: number) => {
+    const current = viewScaleRef.current;
+    const clamped = Math.max(0.12, Math.min(6, nextScale));
+    const ratio = clamped / current;
+    const currentPan = panRef.current;
+    applyView(
+      clamped,
+      {
+        x: originX - (originX - currentPan.x) * ratio,
+        y: originY - (originY - currentPan.y) * ratio,
+      },
+      null
+    );
+  }, [applyView]);
+
+  const zoomBy = useCallback((factor: number) => {
+    const paper = paperRef.current;
+    if (!paper) return;
+    zoomAt(viewScaleRef.current * factor, paper.clientWidth / 2, paper.clientHeight / 2);
+  }, [zoomAt]);
+
+  useEffect(() => {
+    if (fitMode === "page") fitPage();
+    else if (fitMode === "width") fitWidth();
+  }, [diagram.node, diagramSize.height, diagramSize.width, fitMode, fitPage, fitWidth]);
+
+  useEffect(() => {
+    const paper = paperRef.current;
+    if (!paper) return;
+    const observer = new ResizeObserver(() => {
+      if (fitModeRef.current === "page") fitPage();
+      else if (fitModeRef.current === "width") fitWidth();
+    });
+    observer.observe(paper);
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      const rect = paper.getBoundingClientRect();
+      const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
+      zoomAt(viewScaleRef.current * factor, event.clientX - rect.left, event.clientY - rect.top);
+    };
+    paper.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      observer.disconnect();
+      paper.removeEventListener("wheel", onWheel);
+    };
+  }, [fitPage, fitWidth, zoomAt]);
+
   function guardDirty(): boolean {
     if (!dirtyRef.current) return true;
     alert("請先按右欄「套用修改」。若要放棄修改，請按 Esc。");
@@ -293,7 +397,7 @@ export function Idef0Studio() {
     if (!confirm("以新模型取代目前工作區？可按復原。")) return;
     const start = next.diagrams.A0 ? "A0" : "A-0";
     commit(() => next, start, next.diagrams[start]?.activities[0]?.id ?? "A0");
-    setZoom(1);
+    setFitMode("width");
   }
 
   function undo() {
@@ -322,8 +426,7 @@ export function Idef0Studio() {
       model.diagrams[target]?.activities[0]?.id ??
       null;
     setSelectedId(id);
-    setZoom(1);
-    paperRef.current?.scrollTo(0, 0);
+    setFitMode("width");
   }
 
   function applyEdit() {
@@ -768,9 +871,10 @@ export function Idef0Studio() {
           <div className="wb-bar">
             <button type="button" onClick={undo}>↶ 復原</button>
             <b className="wb-title">{diagram.node} · {diagram.node === "A-0" ? "系統黑箱" : "功能分解"}</b>
-            <button type="button" onClick={() => setZoom((value) => Math.max(0.4, value - 0.2))}>−</button>
-            <button type="button" onClick={() => setZoom(1)}>{zoom === 1 ? "適寬" : `${Math.round(zoom * 100)}%`}</button>
-            <button type="button" onClick={() => setZoom((value) => Math.min(5, value + 0.2))}>＋</button>
+            <button type="button" onClick={() => zoomBy(1 / 1.2)}>−</button>
+            <button type="button" onClick={fitWidth}>適寬</button>
+            <button type="button" onClick={fitPage}>適頁</button>
+            <button type="button" onClick={() => zoomBy(1.2)}>＋</button>
             <select value={exportFormat} onChange={(event) => setExportFormat(event.target.value)}>
               <option>SVG</option>
               <option>PNG</option>
@@ -782,18 +886,67 @@ export function Idef0Studio() {
             <button type="button" onClick={() => void exportCurrent()}>匯出</button>
           </div>
           <div
-            className="wb-paper"
+            className={`wb-paper${panning ? " panning" : ""}`}
             ref={paperRef}
-            onClick={(event) => {
-              const target = (event.target as HTMLElement).closest("[data-activity]");
-              const id = target?.getAttribute("data-activity");
+            onPointerDown={(event) => {
+              if (event.button !== 0) return;
+              const hit = (event.target as HTMLElement).closest("[data-activity]");
+              dragRef.current = {
+                pointerId: event.pointerId,
+                startX: event.clientX,
+                startY: event.clientY,
+                panX: panRef.current.x,
+                panY: panRef.current.y,
+                moved: false,
+                activityId: hit?.getAttribute("data-activity") ?? null,
+              };
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }}
+            onPointerMove={(event) => {
+              const drag = dragRef.current;
+              if (!drag || drag.pointerId !== event.pointerId) return;
+              const dx = event.clientX - drag.startX;
+              const dy = event.clientY - drag.startY;
+              if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+              drag.moved = true;
+              setPanning(true);
+              setFitMode(null);
+              setPan({ x: drag.panX + dx, y: drag.panY + dy });
+            }}
+            onPointerUp={(event) => {
+              const drag = dragRef.current;
+              if (!drag || drag.pointerId !== event.pointerId) return;
+              dragRef.current = null;
+              setPanning(false);
+              if (drag.moved) {
+                skipClickRef.current = true;
+                return;
+              }
+              const id =
+                drag.activityId ??
+                (document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null)
+                  ?.closest("[data-activity]")
+                  ?.getAttribute("data-activity") ??
+                null;
               if (!id) return;
               if (!guardDirty()) return;
               setSelectedId(id);
             }}
+            onPointerCancel={() => {
+              dragRef.current = null;
+              setPanning(false);
+            }}
+            onClick={(event) => {
+              if (skipClickRef.current) {
+                skipClickRef.current = false;
+                event.preventDefault();
+              }
+            }}
             onDoubleClick={(event) => {
-              const target = (event.target as HTMLElement).closest("[data-activity]");
-              const id = target?.getAttribute("data-activity");
+              const id =
+                (document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null)
+                  ?.closest("[data-activity]")
+                  ?.getAttribute("data-activity") ?? null;
               if (!id) return;
               const child = childDiagramNode(id);
               if (model.diagrams[child]) nav(child);
@@ -801,7 +954,11 @@ export function Idef0Studio() {
           >
             <div
               className="wb-svg"
-              style={{ width: `${zoom * 100}%` }}
+              style={{
+                width: diagramSize.width,
+                height: diagramSize.height,
+                transform: `translate(${pan.x}px, ${pan.y}px) scale(${viewScale})`,
+              }}
               dangerouslySetInnerHTML={{ __html: svg }}
             />
           </div>
