@@ -21,6 +21,7 @@ import {
   planningTemplate2Files,
   renderPlanningTemplate2,
 } from "./render-planning-md-v2";
+import { interpretViewportWheel } from "./viewport-wheel";
 
 function segmentCrossesBox(start: Point, end: Point, box: LayoutBox): boolean {
   const left = Math.min(start.x, end.x);
@@ -415,6 +416,81 @@ test("範本二在空白模型仍可產生企劃書", () => {
   assert.match(markdown, /目前已建立系統黑箱，尚未分解作業。/);
   assert.match(markdown, /尚無子圖。/);
   assert.match(markdown, /尚未定義系統輸出，請先確認交付項目。/);
+});
+
+test("圖面滾輪：一般滾輪上下捲動、Shift 左右捲動、Ctrl 縮放", () => {
+  assert.deepEqual(
+    interpretViewportWheel({
+      ctrlKey: false,
+      shiftKey: false,
+      deltaX: 0,
+      deltaY: -120,
+    }),
+    { type: "pan", dx: 0, dy: 120 },
+  );
+  assert.deepEqual(
+    interpretViewportWheel({
+      ctrlKey: false,
+      shiftKey: false,
+      deltaX: 0,
+      deltaY: 120,
+    }),
+    { type: "pan", dx: 0, dy: -120 },
+  );
+  assert.deepEqual(
+    interpretViewportWheel({
+      ctrlKey: false,
+      shiftKey: true,
+      deltaX: 0,
+      deltaY: -120,
+    }),
+    { type: "pan", dx: 120, dy: 0 },
+  );
+  assert.deepEqual(
+    interpretViewportWheel({
+      ctrlKey: false,
+      shiftKey: true,
+      deltaX: 0,
+      deltaY: 120,
+    }),
+    { type: "pan", dx: -120, dy: 0 },
+  );
+  assert.deepEqual(
+    interpretViewportWheel({
+      ctrlKey: false,
+      shiftKey: true,
+      deltaX: -120,
+      deltaY: 0,
+    }),
+    { type: "pan", dx: 120, dy: 0 },
+  );
+  assert.deepEqual(
+    interpretViewportWheel({
+      ctrlKey: false,
+      shiftKey: true,
+      deltaX: 120,
+      deltaY: 0,
+    }),
+    { type: "pan", dx: -120, dy: 0 },
+  );
+  assert.deepEqual(
+    interpretViewportWheel({
+      ctrlKey: true,
+      shiftKey: false,
+      deltaX: 0,
+      deltaY: -120,
+    }),
+    { type: "zoom", factor: 1.12 },
+  );
+  assert.deepEqual(
+    interpretViewportWheel({
+      ctrlKey: true,
+      shiftKey: true,
+      deltaX: 120,
+      deltaY: 0,
+    }),
+    { type: "zoom", factor: 1 / 1.12 },
+  );
 });
 
 test("範本二會列入再分解的子圖", () => {
