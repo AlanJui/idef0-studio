@@ -9,7 +9,7 @@ import {
 } from "./model";
 import type { Activity, IcomItem, IcomKind, Idef0Model } from "./types";
 import { ICOM_ORDER } from "./types";
-import { renderDiagramMermaid } from "./render-mermaid";
+import { renderPlanningDot } from "./render-planning-dot";
 import { deriveBoundary, verifyModel } from "./verify";
 
 export const PLANNING_DOCUMENT_FILENAME = "系統企劃書.md";
@@ -153,7 +153,13 @@ function decompositionTree(model: Idef0Model): string[] {
   return lines;
 }
 
-function mermaidAppendix(model: Idef0Model): string[] {
+function diagramHeading(node: string, title: string | undefined): string {
+  if (node === "A-0") return "A-0：系統頂層概觀";
+  if (node === "A0") return "A0：系統第 1 階層功能架構";
+  return `${node}：${textOrMissing(title, node)}`;
+}
+
+function graphvizAppendix(model: Idef0Model): string[] {
   const lines: string[] = ["## 附錄", ""];
   const nodes = listDiagramNodes(model);
   if (nodes.length === 0) {
@@ -162,37 +168,31 @@ function mermaidAppendix(model: Idef0Model): string[] {
     return lines;
   }
 
-  lines.push(
-    "以下 Mermaid 由目前模型產生，與應用程式既有的 Mermaid 匯出相同。支援 Mermaid 的 Markdown 檢視器可直接繪出這些圖。"
-  );
+  lines.push("以下 IDEF0 塑模圖，由 Graphviz 繪製而成。");
   lines.push("");
 
   for (const node of nodes) {
     const diagram = model.diagrams[node];
-    const heading =
-      node === "A-0"
-        ? "A-0 黑箱"
-        : `${node} ${textOrMissing(diagram?.title, node)}`;
-    lines.push(`### ${heading}`);
+    lines.push(`### ${diagramHeading(node, diagram?.title)}`);
     lines.push("");
     if (!diagram) {
-      lines.push(`圖 ${node} 不在目前模型中，無法以 Mermaid 表示。`);
+      lines.push(`圖 ${node} 不在目前模型中，無法以 Graphviz 表示。`);
       lines.push("");
       continue;
     }
     if (diagram.activities.length === 0) {
-      lines.push(`圖 ${node} 沒有活動，無法以 Mermaid 表示。`);
+      lines.push(`圖 ${node} 沒有活動，無法以 Graphviz 表示。`);
       lines.push("");
       continue;
     }
-    const mermaid = renderDiagramMermaid(model, node).trimEnd();
-    if (!mermaid || mermaid === "flowchart TB") {
-      lines.push(`圖 ${node} 無法以 Mermaid 表示。`);
+    const dot = renderPlanningDot(model, node).trimEnd();
+    if (!dot) {
+      lines.push(`圖 ${node} 無法以 Graphviz 表示。`);
       lines.push("");
       continue;
     }
-    lines.push("```mermaid");
-    lines.push(mermaid);
+    lines.push("```dot");
+    lines.push(dot);
     lines.push("```");
     lines.push("");
   }
@@ -393,7 +393,7 @@ export function renderPlanningDocument(model: Idef0Model): string {
     for (const gap of gaps) lines.push(`- ${gap}`);
   }
   lines.push("");
-  lines.push(...mermaidAppendix(model));
+  lines.push(...graphvizAppendix(model));
 
   return lines.join("\n");
 }

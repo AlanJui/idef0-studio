@@ -5,6 +5,7 @@ import { parseImportedYaml, dumpAMinus0Yaml, dumpDecompositionYaml } from "./yam
 import { verifyCurrent, verifyModel } from "./verify";
 import { renderDiagramSvg } from "./render-svg";
 import { renderDiagramDot } from "./render-dot";
+import { renderPlanningDot } from "./render-planning-dot";
 import { renderDiagramMermaid } from "./render-mermaid";
 import { layoutDiagram, type LayoutBox, type Point } from "./layout";
 import { createBlankModel, decomposeActivity } from "./model";
@@ -224,6 +225,46 @@ test("可把 A1 再分解成下一層", () => {
   assert.equal(model.diagrams.A1.activities[0]?.id, "A11");
 });
 
+test("企劃書 Graphviz 只把活動畫進方框，並用冒號標示 ICOM", () => {
+  const model = loadSampleModel();
+  const context = renderPlanningDot(model, "A-0");
+  assert.match(context, /I: 漢字注音工作表/);
+  assert.match(context, /O: 閩音詩詞MV影片/);
+  assert.match(context, /M: 操作介面/);
+  assert.match(context, /shape=plaintext/);
+  assert.match(context, /閩音詩詞MV産生器/);
+  assert.match(context, />A0　</);
+  assert.doesNotMatch(context, /A0 閩音詩詞MV産生器/);
+  assert.match(context, /I0:e -> A0:w/);
+  assert.match(context, /A0:e -> O0:w/);
+  assert.match(context, /A0:p0:s -> M0:n/);
+
+  const child = renderPlanningDot(model, "A0");
+  assert.match(child, /rankdir=TB/);
+  assert.match(child, /I: 漢字注音工作表/);
+  assert.match(child, /M: 操作介面/);
+  assert.match(child, /製作閩音詩詞MV影片/);
+  assert.match(child, />A4　</);
+  assert.match(child, /M0:e -> A4:w/);
+  assert.doesNotMatch(child, /A4 製作閩音詩詞MV影片/);
+
+  model.diagrams["A-0"].activities[0]?.controls.push({
+    name: "製作規範",
+    type: "文件",
+  });
+  model.diagrams.A0.activities[0]?.controls.push({
+    name: "製作規範",
+    type: "文件",
+  });
+  const controlledContext = renderPlanningDot(model, "A-0");
+  assert.match(controlledContext, /C: 製作規範/);
+  assert.match(controlledContext, /C0:s -> A0:c0:n/);
+  const controlledChild = renderPlanningDot(model, "A0");
+  assert.match(controlledChild, /C: 製作規範/);
+  assert.match(controlledChild, /rank=same; A1; C0/);
+  assert.match(controlledChild, /C0:w -> A1:e/);
+});
+
 test("系統企劃書檔名固定為 系統企劃書.md", () => {
   assert.equal(PLANNING_DOCUMENT_FILENAME, "系統企劃書.md");
 });
@@ -248,13 +289,16 @@ test("範例模型可產生繁中系統企劃書，且只使用模型既有內�
   assert.match(markdown, /字幕合成器、影片合成器、語音合成器/);
   assert.match(markdown, /## 7\. 模型完整度/);
   assert.match(markdown, /## 附錄/);
-  assert.match(markdown, /```mermaid/);
-  assert.match(markdown, /flowchart TB/);
-  assert.match(markdown, /direction LR/);
-  assert.match(markdown, /direction TB/);
-  assert.match(markdown, /M0 -\.-> row/);
-  assert.match(markdown, /M0 -\.-> A4/);
-  assert.doesNotMatch(markdown, /M0 -\.-> core/);
+  assert.match(markdown, /以下 IDEF0 塑模圖，由 Graphviz 繪製而成。/);
+  assert.match(markdown, /### A-0：系統頂層概觀/);
+  assert.match(markdown, /### A0：系統第 1 階層功能架構/);
+  assert.match(markdown, /```dot/);
+  assert.match(markdown, /I: 漢字注音工作表/);
+  assert.match(markdown, /O: 閩音詩詞MV影片/);
+  assert.match(markdown, /M: 操作介面/);
+  assert.match(markdown, /M0:e -> A4:w/);
+  assert.doesNotMatch(markdown, /```mermaid/);
+  assert.match(markdown, /<B>閩音詩詞MV産生器<\/B>/);
   assert.match(markdown, /漢字注音工作表/);
   assert.match(markdown, /製作漢字標音網頁/);
   assert.doesNotMatch(markdown, /minnan-voice/);
@@ -273,8 +317,9 @@ test("空白模型仍可產生企劃書並指出缺漏", () => {
   assert.match(markdown, /A-0 尚未列出機制/);
   assert.match(markdown, /目前只有 A-0 黑箱/);
   assert.match(markdown, /## 附錄/);
-  assert.match(markdown, /```mermaid/);
-  assert.match(markdown, /A0 新系統/);
+  assert.match(markdown, /```dot/);
+  assert.match(markdown, /新系統/);
+  assert.match(markdown, />A0　</);
   assert.doesNotMatch(markdown, /閩音詩詞MV産生器/);
 });
 
