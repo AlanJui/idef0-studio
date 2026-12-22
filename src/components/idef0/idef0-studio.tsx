@@ -36,6 +36,12 @@ import {
   PLANNING_TEMPLATE2_ZIP,
   planningTemplate2Files,
 } from "@/lib/idef0/render-planning-md-v2";
+import {
+  icomPickerOptions,
+  insertIcomFlow,
+  kindFromField,
+  parseIcomField,
+} from "@/lib/idef0/icom-picker";
 import { layoutDiagram } from "@/lib/idef0/layout";
 import { renderDiagramSvg } from "@/lib/idef0/render-svg";
 import { loadOrderSampleModel, loadSampleModel } from "@/lib/idef0/sample";
@@ -136,18 +142,6 @@ function itemsText(items: IcomItem[]): string {
   return items
     .map((item) => item.name + (item.type ? ` | ${item.type}` : ""))
     .join("\n");
-}
-
-function parseItems(text: string): IcomItem[] {
-  return text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const [name, ...rest] = line.split("|");
-      return { name: name.trim(), type: rest.join("|").trim() };
-    })
-    .filter((item) => item.name);
 }
 
 function draftFrom(activity: Activity | null): Draft {
@@ -504,10 +498,26 @@ export function Idef0Studio() {
         name,
         description: draft.description,
         note: draft.note,
-        inputs: parseItems(draft.inputs),
-        outputs: parseItems(draft.outputs),
-        controls: parseItems(draft.controls),
-        mechanisms: parseItems(draft.mechanisms),
+        inputs: parseIcomField(
+          draft.inputs,
+          "input",
+          icomPickerOptions(current, diagram.node, "input"),
+        ),
+        outputs: parseIcomField(
+          draft.outputs,
+          "output",
+          icomPickerOptions(current, diagram.node, "output"),
+        ),
+        controls: parseIcomField(
+          draft.controls,
+          "control",
+          icomPickerOptions(current, diagram.node, "control"),
+        ),
+        mechanisms: parseIcomField(
+          draft.mechanisms,
+          "mechanism",
+          icomPickerOptions(current, diagram.node, "mechanism"),
+        ),
       })),
     );
   }
@@ -886,6 +896,7 @@ export function Idef0Studio() {
       type="button"
       className={node === "A-0" ? "active" : ""}
       onClick={() => nav("A-0", "A0")}
+      style={{ paddingLeft: 10 }}
     >
       A-0　系統概觀
     </button>,
@@ -901,7 +912,7 @@ export function Idef0Studio() {
         key={child}
         type="button"
         className={node === child ? "active" : ""}
-        style={{ paddingLeft: 8 + depth * 12 }}
+        style={{ paddingLeft: depth <= 1 ? 10 : 10 + (depth - 1) * 8 }}
         onClick={() => nav(child)}
       >
         {child}　{parent?.name || childDiagram.title}
@@ -1325,7 +1336,7 @@ export function Idef0Studio() {
               />
               <hr />
               <small>
-                每行一項，格式為 名稱 | 型別
+                每行一項，格式為 名稱 | 型別。也可從選單插入本圖與上層的編號流程，插入後仍可改文字。
                 <br />
                 同名輸出自動接到輸入或控制
               </small>
@@ -1336,7 +1347,13 @@ export function Idef0Studio() {
                   ["controls", "C 控制", "#a35a09"],
                   ["mechanisms", "M 機制", "#067963"],
                 ] as [keyof Draft, string, string][]
-              ).map(([field, label, color]) => (
+              ).map(([field, label, color]) => {
+                const kind = kindFromField(field);
+                const options = kind
+                  ? icomPickerOptions(model, diagram.node, kind)
+                  : [];
+                const groups = [...new Set(options.map((option) => option.diagram))];
+                return (
                 <div key={field}>
                   <h3 style={{ color }}>
                     <label htmlFor={field}>{label}</label>
@@ -1355,8 +1372,49 @@ export function Idef0Studio() {
                       setStatus("修改尚未套用");
                     }}
                   />
+                  {kind ? (
+                    <select
+                      aria-label={`插入${label}`}
+                      value=""
+                      onChange={(event) => {
+                        const picked = options.find(
+                          (option) =>
+                            `${option.diagram}:${option.code}` === event.target.value,
+                        );
+                        if (!picked) return;
+                        setDraft((current) => ({
+                          ...current,
+                          [field]: insertIcomFlow(
+                            String(current[field] ?? ""),
+                            kind,
+                            picked,
+                            options,
+                          ),
+                        }));
+                        setDirty(true);
+                        setStatus("修改尚未套用");
+                      }}
+                    >
+                      <option value="">插入本圖與上層的{label}</option>
+                      {groups.map((group) => (
+                        <optgroup key={group} label={group}>
+                          {options
+                            .filter((option) => option.diagram === group)
+                            .map((option) => (
+                              <option
+                                key={`${option.diagram}:${option.code}`}
+                                value={`${option.diagram}:${option.code}`}
+                              >
+                                {option.label}
+                              </option>
+                            ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                  ) : null}
                 </div>
-              ))}
+                );
+              })}
               <h3 style={{ color: "#506176" }}>
                 <label htmlFor="note">N 附註</label>
               </h3>
@@ -1499,7 +1557,7 @@ export function Idef0Studio() {
                   會下載本層 .dot，繪圖規則與企劃書附錄相同。Markdown + SVG
                   會在目錄建立本層 .md 並將圖存入 imgs，圖檔路徑相對於
                   .md。若使用 ZIP，請先解壓縮。工作臺圖面的邊界輸入、輸出與機制寫成
-                  I1 名稱。A-0 的控制寫成 C1 名稱；A0 與更深層的控制只寫名稱。內部流只寫名稱。
+                  I1 名稱，控制寫成 C1 名稱。內部流只寫名稱。
                 </li>
                 <li>
                   圖面滾輪：一般滾輪上下捲動，Shift

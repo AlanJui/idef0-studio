@@ -27,6 +27,11 @@ import {
   renderPlanningTemplate2,
 } from "./render-planning-md-v2";
 import { interpretViewportWheel } from "./viewport-wheel";
+import {
+  icomPickerOptions,
+  insertIcomFlow,
+  parseIcomField,
+} from "./icom-picker";
 
 function segmentCrossesBox(start: Point, end: Point, box: LayoutBox): boolean {
   const left = Math.min(start.x, end.x);
@@ -532,8 +537,7 @@ test("工作臺邊界 ICOM 寫成代號加名稱，內部流只寫名稱", () =>
     type: "文件",
   });
   const controlled = renderDiagramSvg(model, "A0");
-  assert.match(controlled, /製作規範 \(文件\)/);
-  assert.doesNotMatch(controlled, /C1 製作規範/);
+  assert.match(controlled, /C1 製作規範 \(文件\)/);
   assert.match(renderDiagramSvg(model, "A-0"), /C1 製作規範 \(文件\)/);
 });
 
@@ -575,10 +579,8 @@ test("客戶訂單履行系統範例含 A-0、A0、A2、A21，並補上缺漏控
   assert.match(a0, /O2 履行紀錄/);
   assert.match(a0, /M1 訂單管理／ERP 系統/);
   assert.match(a0, /M2 作業人員與物流設備/);
-  assert.match(a0, /訂單處理政策（含庫存與出貨規則）/);
-  assert.match(a0, /服務水準規範（含交期規則）/);
-  assert.doesNotMatch(a0, /C1 /);
-  assert.doesNotMatch(a0, /C2 /);
+  assert.match(a0, /C1 訂單處理政策（含庫存與出貨規則）/);
+  assert.match(a0, /C2 服務水準規範（含交期規則）/);
   assert.match(a0, /已確認訂單/);
   assert.match(a0, /出貨計畫/);
   assert.doesNotMatch(a0, /I1 已確認訂單/);
@@ -589,7 +591,8 @@ test("客戶訂單履行系統範例含 A-0、A0、A2、A21，並補上缺漏控
   assert.match(a2, /I1 已確認訂單/);
   assert.match(a2, /O1 出貨計畫/);
   assert.match(a2, /M1 訂單管理／ERP 系統/);
-  assert.doesNotMatch(a2, /C1 /);
+  assert.match(a2, /C1 訂單處理政策（含庫存與出貨規則）/);
+  assert.match(a2, /C2 服務水準規範（含交期規則）/);
   assert.match(a2, /庫存確認結果/);
   assert.doesNotMatch(a2, /I1 庫存確認結果/);
   assert.doesNotMatch(a2, /O1 庫存確認結果/);
@@ -598,10 +601,44 @@ test("客戶訂單履行系統範例含 A-0、A0、A2、A21，並補上缺漏控
   assert.match(a21, /I1 已確認訂單/);
   assert.match(a21, /O1 庫存確認結果/);
   assert.match(a21, /M1 訂單管理／ERP 系統/);
-  assert.match(a21, /訂單處理政策（含庫存與出貨規則）/);
-  assert.doesNotMatch(a21, /C1 /);
+  assert.match(a21, /C1 訂單處理政策（含庫存與出貨規則）/);
   assert.match(a21, /解析後訂單明細/);
   assert.doesNotMatch(a21, /O1 解析後訂單明細/);
+});
+
+test("功能定義選單列出本圖與上層的編號 ICOM", () => {
+  const model = loadOrderSampleModel();
+  const controls = icomPickerOptions(model, "A0", "control");
+  assert.deepEqual(
+    controls.map((option) => `${option.diagram} ${option.label}`),
+    [
+      "A0 C1 訂單處理政策（含庫存與出貨規則）",
+      "A0 C2 服務水準規範（含交期規則）",
+      "A-0 C1 訂單處理政策（含庫存與出貨規則）",
+      "A-0 C2 服務水準規範（含交期規則）",
+    ],
+  );
+  const mechanisms = icomPickerOptions(model, "A0", "mechanism");
+  assert.equal(mechanisms[0]?.label, "M1 訂單管理／ERP 系統");
+  assert.equal(mechanisms[1]?.label, "M2 作業人員與物流設備");
+
+  const deeper = icomPickerOptions(model, "A2", "input");
+  assert.ok(deeper.some((option) => option.diagram === "A2" && option.label === "I1 已確認訂單"));
+  assert.ok(deeper.some((option) => option.diagram === "A0" && option.label === "I1 客戶訂單"));
+  assert.ok(deeper.some((option) => option.diagram === "A-0" && option.label === "I1 客戶訂單"));
+
+  const picked = insertIcomFlow("", "control", controls[0]!, controls);
+  assert.equal(picked, "C1 訂單處理政策（含庫存與出貨規則）");
+  assert.equal(
+    insertIcomFlow("訂單處理政策（含庫存與出貨規則）", "control", controls[0]!, controls),
+    "C1 訂單處理政策（含庫存與出貨規則）",
+  );
+  assert.deepEqual(parseIcomField(picked, "control", controls), [
+    { name: "訂單處理政策（含庫存與出貨規則）", type: "" },
+  ]);
+  assert.deepEqual(parseIcomField("自訂控制 | 文件", "control", controls), [
+    { name: "自訂控制", type: "文件" },
+  ]);
 });
 
 test("範本二會列入再分解的子圖", () => {
