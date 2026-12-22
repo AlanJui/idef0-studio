@@ -6,6 +6,7 @@ import {
   parentActivityId,
   parentDiagramNode,
 } from "./model";
+import { canonicalizeModel, withResolvedIcom } from "./icom-ref";
 import type { Activity, IcomItem, IcomKind, Idef0Model } from "./types";
 
 export const ICOM_KEYS: IcomKind[] = ["input", "control", "output", "mechanism"];
@@ -120,19 +121,21 @@ export function parentForDiagram(
   model: Idef0Model,
   node: string
 ): Activity | undefined {
-  if (node === "A-0") return contextActivity(model);
+  const resolved = withResolvedIcom(model);
+  if (node === "A-0") return contextActivity(resolved);
   const parentNode = parentDiagramNode(node);
   const parentId = parentActivityId(node);
   if (!parentNode || !parentId) return undefined;
-  return model.diagrams[parentNode]?.activities.find((activity) => activity.id === parentId);
+  return resolved.diagrams[parentNode]?.activities.find((activity) => activity.id === parentId);
 }
 
 export function analyzeCurrent(model: Idef0Model, node: string) {
-  const parent = parentForDiagram(model, node);
+  const resolved = withResolvedIcom(model);
+  const parent = parentForDiagram(resolved, node);
   const nodes =
     node === "A-0"
-      ? model.diagrams["A-0"]?.activities ?? []
-      : model.diagrams[node]?.activities ?? [];
+      ? resolved.diagrams["A-0"]?.activities ?? []
+      : resolved.diagrams[node]?.activities ?? [];
   if (!parent) return { links: [] as DiagramLink[], issues: [] as DiagramIssue[] };
   return analyzeDiagram(parent, nodes, node === "A-0");
 }
@@ -165,7 +168,8 @@ export function applyIssueFix(
   if (!issue.kind || !issue.item || !issue.to) return model;
   const targetId = issue.to === "parent" ? parentActivityId(node) : selectedId;
   if (!targetId) return model;
-  const found = findActivity(model, targetId);
+  const resolved = withResolvedIcom(model);
+  const found = findActivity(resolved, targetId);
   if (!found) return model;
   const field = `${issue.kind}s` as "inputs" | "controls" | "outputs" | "mechanisms";
   if (found.activity[field].some((item) => itemKey(item) === itemKey(issue.item!))) {
@@ -181,5 +185,5 @@ export function applyIssueFix(
   if (targetId === "A0" && next.diagrams["A-0"]?.activities[0]) {
     next.diagrams["A-0"].activities[0] = target.activity;
   }
-  return next;
+  return canonicalizeModel(next);
 }

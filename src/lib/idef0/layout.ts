@@ -1,5 +1,6 @@
 import { parentForDiagram } from "./analyze";
 import { boundaryIcomLabel, workbenchItemName } from "./icom-label";
+import { withResolvedIcom } from "./icom-ref";
 import { itemKey } from "./model";
 import type { Activity, Diagram, IcomItem, IcomKind, Idef0Model } from "./types";
 
@@ -165,6 +166,7 @@ function producedBy(activities: Activity[]): Map<string, Activity> {
 }
 
 export function layoutDiagram(model: Idef0Model, node: string): DiagramLayout {
+  model = withResolvedIcom(model);
   const diagram = model.diagrams[node];
   if (!diagram) {
     return {

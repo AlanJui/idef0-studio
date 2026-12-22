@@ -1,3 +1,4 @@
+import { withResolvedIcom } from "./icom-ref";
 import { itemKey, itemLabel } from "./model";
 import { deriveBoundary } from "./verify";
 import type { Activity, IcomItem, Idef0Model } from "./types";
@@ -559,6 +560,7 @@ function renderDecompositionDot(node: string, activities: Activity[]): string {
 }
 
 export function renderPlanningDot(model: Idef0Model, node: string): string {
+  model = withResolvedIcom(model);
   const diagram = model.diagrams[node];
   if (!diagram || diagram.activities.length === 0) return "";
   if (node === "A-0" || diagram.activities.length === 1) {

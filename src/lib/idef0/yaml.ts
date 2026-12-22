@@ -9,6 +9,7 @@ import {
   projectToModel,
   type ProjectNode,
 } from "./model";
+import { canonicalizeModel, isIcomCode } from "./icom-ref";
 import type {
   Activity,
   Diagram,
@@ -17,7 +18,7 @@ import type {
   ProposalMeta,
 } from "./types";
 
-type RawItem = { name?: unknown; type?: unknown } | string;
+type RawItem = { name?: unknown; type?: unknown; code?: unknown } | string;
 
 type RawActivity = {
   id?: unknown;
@@ -47,7 +48,13 @@ function asItems(raw: RawItem[] | undefined): IcomItem[] {
   if (!Array.isArray(raw)) return [];
   return normalizeItems(
     raw.map((item) => {
-      if (typeof item === "string") return { name: item, type: "" };
+      if (typeof item === "string") {
+        const text = item.trim();
+        if (isIcomCode(text)) return { name: "", type: "", code: text };
+        return { name: text, type: "" };
+      }
+      const code = String(item?.code ?? "").trim();
+      if (code) return { name: "", type: "", code };
       return {
         name: String(item?.name ?? ""),
         type: String(item?.type ?? ""),
@@ -240,13 +247,13 @@ export function parseCombinedModel(text: string): Idef0Model {
   if (!diagrams["A-0"]) {
     throw new Error("完整模型缺少 A-0 黑箱。");
   }
-  return {
+  return canonicalizeModel({
     systemName: String(data.systemName ?? data.system_name ?? diagrams["A-0"].title),
     description: String(data.description ?? ""),
     note: String(data.note ?? diagrams["A-0"].activities[0]?.note ?? ""),
     proposal: asProposal(data.proposal as Record<string, unknown> | undefined),
     diagrams,
-  };
+  });
 }
 
 export function parseImportedYaml(files: { name: string; text: string }[]): Idef0Model {
@@ -328,16 +335,19 @@ export function parseImportedYaml(files: { name: string; text: string }[]): Idef
     if (a0) model.diagrams["A-0"].title = a0.title;
   }
 
-  return model;
+  return canonicalizeModel(model);
+}
+
+function dumpItem(item: IcomItem): string {
+  if (item.code?.trim()) return yamlScalar(item.code.trim());
+  return `{ name: ${yamlScalar(item.name)}, type: ${yamlScalar(item.type)} }`;
 }
 
 function dumpItems(items: IcomItem[], indent: string): string {
   if (items.length === 0) return "[]";
   const lines = ["["];
   for (const item of items) {
-    lines.push(
-      `${indent}  { name: ${yamlScalar(item.name)}, type: ${yamlScalar(item.type)} },`
-    );
+    lines.push(`${indent}  ${dumpItem(item)},`);
   }
   lines.push(`${indent}]`);
   return lines.join("\n");
@@ -352,6 +362,8 @@ function yamlScalar(value: string): string {
 }
 
 export function dumpAMinus0Yaml(model: Idef0Model): string {
+  const canonical = canonicalizeModel(model);
+  model = canonical;
   const activity = model.diagrams["A-0"]?.activities[0];
   if (!activity) throw new Error("模型缺少 A-0。");
   const lines = [
@@ -379,6 +391,7 @@ export function dumpAMinus0Yaml(model: Idef0Model): string {
 }
 
 export function dumpDecompositionYaml(model: Idef0Model, node: string): string {
+  model = canonicalizeModel(model);
   const diagram = model.diagrams[node];
   if (!diagram) throw new Error(`模型缺少 ${node}。`);
   const lines = [`diagram: ${yamlScalar(diagram.title || model.systemName)}`, "process:"];
@@ -403,15 +416,14 @@ function indentDump(items: IcomItem[], indentSize: number): string {
   if (items.length === 0) return "[]";
   const lines = ["["];
   for (const item of items) {
-    lines.push(
-      `${pad}  { name: ${yamlScalar(item.name)}, type: ${yamlScalar(item.type)} },`
-    );
+    lines.push(`${pad}  ${dumpItem(item)},`);
   }
   lines.push(`${pad}]`);
   return lines.join("\n");
 }
 
 export function dumpCombinedYaml(model: Idef0Model): string {
+  model = canonicalizeModel(model);
   const lines = [
     `systemName: ${yamlScalar(model.systemName)}`,
     `description: ${yamlScalar(model.description)}`,
@@ -441,25 +453,53 @@ export function dumpCombinedYaml(model: Idef0Model): string {
   return lines.join("\n");
 }
 
+function serializeProjectItems(items: IcomItem[]): unknown[] {
+  return items.map((item) =>
+    item.code?.trim()
+      ? item.code.trim()
+      : { name: item.name, type: item.type },
+  );
+}
+
+function serializeProjectNode(node: ReturnType<typeof modelToProject>): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    name: node.name,
+    description: node.description,
+    note: node.note,
+    inputs: serializeProjectItems(node.inputs),
+    outputs: serializeProjectItems(node.outputs),
+    controls: serializeProjectItems(node.controls),
+    mechanisms: serializeProjectItems(node.mechanisms),
+    process: node.process.map((child) => serializeProjectNode(child)),
+  };
+  if (node.proposal && Object.keys(node.proposal).length) {
+    payload.proposal = node.proposal;
+  }
+  return payload;
+}
+
 export function dumpProjectYaml(model: Idef0Model): string {
-  return stringifyYaml(modelToProject(model), { lineWidth: 0 });
+  return stringifyYaml(serializeProjectNode(modelToProject(canonicalizeModel(model))), {
+    lineWidth: 0,
+  });
 }
 
 export function dumpLayerYaml(model: Idef0Model, node: string): string {
-  if (node === "A-0") return dumpAMinus0Yaml(model);
-  const diagram = model.diagrams[node];
+  const canonical = canonicalizeModel(model);
+  if (node === "A-0") return dumpAMinus0Yaml(canonical);
+  const diagram = canonical.diagrams[node];
   if (!diagram) throw new Error(`模型缺少 ${node}。`);
   const payload = {
-    diagram: diagram.title || model.systemName,
+    diagram: diagram.title || canonical.systemName,
     process: diagram.activities.map((activity) => ({
       id: activity.number,
       name: activity.name,
       description: activity.description,
       note: activity.note ?? "",
-      inputs: activity.inputs,
-      outputs: activity.outputs,
-      controls: activity.controls,
-      mechanisms: activity.mechanisms,
+      inputs: serializeProjectItems(activity.inputs),
+      outputs: serializeProjectItems(activity.outputs),
+      controls: serializeProjectItems(activity.controls),
+      mechanisms: serializeProjectItems(activity.mechanisms),
     })),
   };
   return stringifyYaml(payload, { lineWidth: 0 });

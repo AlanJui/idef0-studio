@@ -1,3 +1,4 @@
+import { canonicalizeModel } from "./icom-ref";
 import type { Activity, Diagram, IcomItem, IcomKind, Idef0Model } from "./types";
 
 export function emptyIcom(): IcomItem {
@@ -5,7 +6,9 @@ export function emptyIcom(): IcomItem {
 }
 
 export function cloneItem(item: IcomItem): IcomItem {
-  return { name: item.name, type: item.type };
+  const cloned: IcomItem = { name: item.name, type: item.type };
+  if (item.code?.trim()) cloned.code = item.code.trim();
+  return cloned;
 }
 
 export function cloneActivity(activity: Activity): Activity {
@@ -38,7 +41,9 @@ export function cloneModel(model: Idef0Model): Idef0Model {
 }
 
 export function itemKey(item: IcomItem): string {
-  return item.name.trim();
+  const name = item.name.trim();
+  if (name) return name;
+  return item.code?.trim() ?? "";
 }
 
 export function itemLabel(item: IcomItem): string {
@@ -51,11 +56,16 @@ export function itemLabel(item: IcomItem): string {
 export function normalizeItems(items: IcomItem[] | undefined): IcomItem[] {
   if (!items) return [];
   return items
-    .map((item) => ({
-      name: String(item?.name ?? "").trim(),
-      type: String(item?.type ?? "").trim(),
-    }))
-    .filter((item) => item.name || item.type);
+    .map((item) => {
+      const next: IcomItem = {
+        name: String(item?.name ?? "").trim(),
+        type: String(item?.type ?? "").trim(),
+      };
+      const code = String(item?.code ?? "").trim();
+      if (code) next.code = code;
+      return next;
+    })
+    .filter((item) => item.name || item.type || item.code);
 }
 
 export function emptyActivity(id: string, number: number, name = ""): Activity {
@@ -201,7 +211,7 @@ export function decomposeActivity(
     title: parent.name || node,
     activities,
   };
-  return next;
+  return canonicalizeModel(next);
 }
 
 export function updateDiagram(
@@ -427,13 +437,13 @@ export function projectToModel(tree: ProjectNode): Idef0Model {
     },
   };
   fillDiagrams(diagrams, tree, "A0");
-  return {
+  return canonicalizeModel({
     systemName: tree.name,
     description: tree.description,
     note: tree.note,
     proposal: tree.proposal ? { ...tree.proposal } : undefined,
     diagrams,
-  };
+  });
 }
 
 export function attachProcess(
@@ -475,7 +485,7 @@ export function attachProcess(
   for (const [index, child] of children.entries()) {
     fillDiagrams(next.diagrams, child, activityIdFor(diagramNode, index + 1));
   }
-  return next;
+  return canonicalizeModel(next);
 }
 
 export function ensureActivityNotes(model: Idef0Model): Idef0Model {

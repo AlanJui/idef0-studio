@@ -1,4 +1,5 @@
 import { analyzeCurrent, ICOM_AUDIT_LABEL, ICOM_KEYS } from "./analyze";
+import { withResolvedIcom } from "./icom-ref";
 import { itemKey } from "./model";
 import { renderDiagramDot } from "./render-dot";
 import { renderPlanningDot } from "./render-planning-dot";
@@ -67,6 +68,7 @@ export function layerYaml(model: Idef0Model, node: string): string {
 }
 
 export function usedItemNames(model: Idef0Model, node: string): Set<string> {
+  model = withResolvedIcom(model);
   const diagram = model.diagrams[node];
   return new Set(
     (diagram?.activities ?? []).flatMap((activity) =>

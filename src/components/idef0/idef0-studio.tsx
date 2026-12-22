@@ -17,6 +17,11 @@ import {
   layerYaml,
 } from "@/lib/idef0/layer-export";
 import {
+  canonicalizeModel,
+  remapChildIcomCodes,
+  resolveItem,
+} from "@/lib/idef0/icom-ref";
+import {
   addNamedProcesses,
   attachProcess,
   childDiagramNode,
@@ -49,6 +54,7 @@ import { interpretViewportWheel } from "@/lib/idef0/viewport-wheel";
 import type {
   Activity,
   IcomItem,
+  IcomKind,
   Idef0Model,
   ProposalMeta,
 } from "@/lib/idef0/types";
@@ -138,21 +144,34 @@ async function svgToPngBlob(svg: string): Promise<Blob> {
   }
 }
 
-function itemsText(items: IcomItem[]): string {
+function itemsText(
+  items: IcomItem[],
+  model?: Idef0Model,
+  node?: string,
+  kind?: IcomKind,
+): string {
   return items
-    .map((item) => item.name + (item.type ? ` | ${item.type}` : ""))
+    .map((item) => {
+      const resolved =
+        model && node && kind ? resolveItem(model, node, kind, item) : item;
+      return resolved.name + (resolved.type ? ` | ${resolved.type}` : "");
+    })
     .join("\n");
 }
 
-function draftFrom(activity: Activity | null): Draft {
+function draftFrom(
+  activity: Activity | null,
+  model?: Idef0Model,
+  node?: string,
+): Draft {
   return {
     name: activity?.name ?? "",
     description: activity?.description ?? "",
     note: activity?.note ?? "",
-    inputs: itemsText(activity?.inputs ?? []),
-    outputs: itemsText(activity?.outputs ?? []),
-    controls: itemsText(activity?.controls ?? []),
-    mechanisms: itemsText(activity?.mechanisms ?? []),
+    inputs: itemsText(activity?.inputs ?? [], model, node, "input"),
+    outputs: itemsText(activity?.outputs ?? [], model, node, "output"),
+    controls: itemsText(activity?.controls ?? [], model, node, "control"),
+    mechanisms: itemsText(activity?.mechanisms ?? [], model, node, "mechanism"),
   };
 }
 
@@ -165,9 +184,10 @@ export function Idef0Studio() {
   const [model, setModel] = useState<Idef0Model>(() => loadSampleModel());
   const [node, setNode] = useState("A-0");
   const [selectedId, setSelectedId] = useState<string | null>("A0");
-  const [draft, setDraft] = useState<Draft>(() =>
-    draftFrom(loadSampleModel().diagrams["A-0"].activities[0] ?? null),
-  );
+  const [draft, setDraft] = useState<Draft>(() => {
+    const sample = loadSampleModel();
+    return draftFrom(sample.diagrams["A-0"].activities[0] ?? null, sample, "A-0");
+  });
   const [dirty, setDirty] = useState(false);
   const [viewScale, setViewScale] = useState(1);
   const [pan, setPan] = useState({ x: 16, y: 16 });
@@ -178,8 +198,10 @@ export function Idef0Studio() {
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [modal, setModal] = useState<
-    null | "source" | "help" | "matrix" | "folder" | "proposal"
+    null | "source" | "help" | "matrix" | "folder" | "proposal" | "new" | "export"
   >(null);
+  const [newName, setNewName] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
   const [sourceText, setSourceText] = useState("");
   const [folder, setFolder] = useState<FileSystemDirectoryHandle | null>(null);
   const [folderInfo, setFolderInfo] = useState("");
@@ -247,7 +269,7 @@ export function Idef0Studio() {
       nextSelected = selectedId,
     ) => {
       setHistory((stack) => [...stack.slice(-39), { model, node, selectedId }]);
-      const next = ensureActivityNotes(updater(model));
+      const next = canonicalizeModel(ensureActivityNotes(updater(model)));
       setModel(next);
       setNode(next.diagrams[nextNode] ? nextNode : "A-0");
       const diagramNow =
@@ -262,7 +284,7 @@ export function Idef0Studio() {
         diagramNow.activities.find((item) => item.id === selectedNow) ??
         diagramNow.activities[0] ??
         null;
-      setDraft(draftFrom(activity));
+      setDraft(draftFrom(activity, next, next.diagrams[nextNode] ? nextNode : "A-0"));
       setDirty(false);
       setError(null);
       persist(next);
@@ -274,7 +296,9 @@ export function Idef0Studio() {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
       if (raw) {
-        const parsed = ensureActivityNotes(JSON.parse(raw) as Idef0Model);
+        const parsed = canonicalizeModel(
+          ensureActivityNotes(JSON.parse(raw) as Idef0Model),
+        );
         if (parsed?.diagrams?.["A-0"]) {
           setModel(parsed);
           const startNode = parsed.diagrams.A0 ? "A0" : "A-0";
@@ -283,7 +307,7 @@ export function Idef0Studio() {
             parsed.diagrams[startNode]?.activities[0] ??
             parsed.diagrams["A-0"].activities[0];
           setSelectedId(activity?.id ?? "A0");
-          setDraft(draftFrom(activity ?? null));
+          setDraft(draftFrom(activity ?? null, parsed, startNode));
         }
       }
     } catch {
@@ -304,8 +328,8 @@ export function Idef0Studio() {
 
   useEffect(() => {
     if (dirty) return;
-    setDraft(draftFrom(selected));
-  }, [dirty, selected]);
+    setDraft(draftFrom(selected, model, diagram.node));
+  }, [diagram.node, dirty, model, selected]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -470,7 +494,7 @@ export function Idef0Studio() {
       ) ??
       previous.model.diagrams[previous.node]?.activities[0] ??
       null;
-    setDraft(draftFrom(activity));
+    setDraft(draftFrom(activity, previous.model, previous.node));
     setDirty(false);
     persist(previous.model);
   }
@@ -492,8 +516,9 @@ export function Idef0Studio() {
       alert("每個功能都需要 name，深度上限 30");
       return;
     }
-    commit((current) =>
-      updateActivity(current, diagram.node, selected.id, (activity) => ({
+    commit((current) => {
+      const before = findActivity(current, selected.id)?.activity;
+      let next = updateActivity(current, diagram.node, selected.id, (activity) => ({
         ...activity,
         name,
         description: draft.description,
@@ -518,8 +543,13 @@ export function Idef0Studio() {
           "mechanism",
           icomPickerOptions(current, diagram.node, "mechanism"),
         ),
-      })),
-    );
+      }));
+      const after = findActivity(next, selected.id)?.activity;
+      if (before && after) {
+        next = remapChildIcomCodes(next, selected.id, before, after);
+      }
+      return next;
+    });
   }
 
   const focusEditorField = useCallback(
@@ -871,7 +901,7 @@ export function Idef0Studio() {
         return;
       }
       if (dirty && event.key === "Escape") {
-        setDraft(draftFrom(selected));
+        setDraft(draftFrom(selected, model, diagram.node));
         setDirty(false);
         setStatus("已放棄欄位修改");
       }
@@ -887,7 +917,7 @@ export function Idef0Studio() {
       document.removeEventListener("keydown", onKey);
       window.removeEventListener("beforeunload", onBeforeUnload);
     };
-  }, [dirty, focusEditorField, modal, selected]);
+  }, [diagram.node, dirty, focusEditorField, modal, model, selected]);
 
   const treeButtons = [];
   treeButtons.push(
@@ -934,33 +964,73 @@ export function Idef0Studio() {
           type="button"
           onClick={() => {
             if (!guardDirty()) return;
-            const name = prompt("系統名稱");
-            if (name?.trim()) replaceModel(createBlankModel(name.trim()));
+            setNewName("");
+            setFolderInfo(
+              canPickDirectory()
+                ? ""
+                : "目前的預覽或瀏覽器可能無法選取目錄。請下載後用 Chrome 或 Edge 開啟，或下載 ZIP。",
+            );
+            setModal("new");
           }}
         >
           新建
         </button>
         <button
           type="button"
+          className="go"
           onClick={() => {
             if (!guardDirty()) return;
-            replaceModel(loadSampleModel());
+            void deliver([["專案.yaml", dumpProjectYaml(model)]]);
           }}
         >
-          範例
+          儲存
         </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (!guardDirty()) return;
-            replaceModel(loadOrderSampleModel());
-          }}
-        >
-          訂單範例
-        </button>
-        <button type="button" onClick={() => fileRef.current?.click()}>
-          匯入 YAML
-        </button>
+        <div className="wb-menu">
+          <button
+            type="button"
+            aria-haspopup="menu"
+            aria-expanded={importOpen}
+            onClick={() => setImportOpen((open) => !open)}
+          >
+            匯入
+          </button>
+          {importOpen ? (
+            <div className="wb-menu-list" role="menu">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setImportOpen(false);
+                  if (!guardDirty()) return;
+                  replaceModel(loadSampleModel());
+                }}
+              >
+                詩詞産生器範例
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setImportOpen(false);
+                  if (!guardDirty()) return;
+                  replaceModel(loadOrderSampleModel());
+                }}
+              >
+                訂單範例
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setImportOpen(false);
+                  fileRef.current?.click();
+                }}
+              >
+                匯入 YAML
+              </button>
+            </div>
+          ) : null}
+        </div>
         <input
           ref={fileRef}
           hidden
@@ -974,56 +1044,28 @@ export function Idef0Studio() {
         />
         <button
           type="button"
+          className="go"
+          onClick={() => {
+            if (!guardDirty()) return;
+            setFolderInfo(
+              canPickDirectory()
+                ? ""
+                : "目前的預覽或瀏覽器可能無法選取目錄。請下載後用 Chrome 或 Edge 開啟，或下載 ZIP。",
+            );
+            setModal("export");
+          }}
+        >
+          匯出
+        </button>
+        <button
+          type="button"
           onClick={() => {
             if (!guardDirty()) return;
             setSourceText(dumpProjectYaml(model));
             setModal("source");
           }}
         >
-          編輯原始碼
-        </button>
-        <button
-          type="button"
-          className="go"
-          onClick={() => {
-            if (!guardDirty()) return;
-            void deliver([["專案.yaml", dumpProjectYaml(model)]]);
-          }}
-        >
-          儲存專案
-        </button>
-        <label className="plan-template">
-          文件範本
-          <select
-            aria-label="文件範本"
-            value={planTemplate}
-            onChange={(event) =>
-              setPlanTemplate(event.target.value === "2" ? "2" : "1")
-            }
-          >
-            <option value="1">範本一</option>
-            <option value="2">範本二</option>
-          </select>
-        </label>
-        <button type="button" className="go" onClick={downloadPlanning}>
-          匯出企統企劃書
-        </button>
-        <button
-          type="button"
-          className="folder-btn"
-          title={
-            folder ? `目前目錄：${folder.name}（按此變更）` : "設定匯出位置"
-          }
-          onClick={() => {
-            setFolderInfo(
-              canPickDirectory()
-                ? ""
-                : "目前的預覽或瀏覽器可能無法選取目錄。請下載後用 Chrome 或 Edge 開啟，或下載 ZIP。",
-            );
-            setModal("folder");
-          }}
-        >
-          {folder ? `工作目錄 · ${folder.name}` : "設定工作目錄"}
+          編輯 YAML
         </button>
         <button type="button" onClick={() => setModal("help")}>
           使用說明
@@ -1482,7 +1524,7 @@ export function Idef0Studio() {
           </button>
           {modal === "source" ? (
             <>
-              <h2>全專案 YAML</h2>
+              <h2>編輯 YAML</h2>
               <textarea
                 id="src"
                 spellCheck={false}
@@ -1525,7 +1567,7 @@ export function Idef0Studio() {
                   儲存，不參與連線及檢核。
                 </li>
                 <li>
-                  按「新建」，在 A-0
+                  按「新建」，設定系統名稱與工作目錄，再在 A-0
                   定義全系統。右欄每行填一個介面，例如「漢字注音工作表 |
                   Excel檔案」。編輯後先按「套用修改」再切換。
                 </li>
@@ -1537,23 +1579,25 @@ export function Idef0Studio() {
                   同層輸出與其他功能的輸入或控制同名即連線。型別不同會提醒。外部輸出若也供內部使用，請在上層明列。多個來源請用不同名稱區分。
                 </li>
                 <li>
-                  「範例」載入閩音詩詞MV産生器；「訂單範例」載入客戶訂單履行系統。範例中選
+                  「匯入」可載入詩詞産生器範例或訂單範例，也可匯入 YAML。範例中選
                   A2，分配語音合成器。A3 分配字幕合成器，A4
                   分配影片合成器。試在 A2 加入控制「語速」，再按「補入上層」。
                 </li>
                 <li>
-                  儲存專案可保留所有層次。匯入時選完整專案，或同選 a-0.yaml 和
+                  「儲存」可保留所有層次。下層連到上層 ICOM
+                  的流程只存編號，名稱以上層為準。匯入時選完整專案，或同選 a-0.yaml 和
                   a0.yaml。單選 process 檔會掛在選取的功能下。本層 YAML
                   僅匯出一層。編號按排列重建，註解、額外欄位與原排版不保留。
                 </li>
                 <li>
                   請使用可信任的簡單
                   YAML。自動暫存依瀏覽器而定，關閉前請另存。圓點是分流，弧線代表跨線不相接。I、C、O、M
-                  編號依上層排列，問號表示上層未列。密集標籤或回饋線可能交疊，可查介面清單。先選「文件範本」：範本一下載「系統企劃書.md」，內含
+                  編號依上層排列，問號表示上層未列。密集標籤或回饋線可能交疊，可查介面清單。按「匯出」選擇文件範本與存檔目錄路徑：範本一下載「系統企劃書.md」，內含
                   Graphviz
                   附錄；範本二下載「系統企劃書.zip」，內含表格、檢核清單與 imgs
-                  圖檔。按「製作《系統企劃書》」可預覽、下載 ZIP
-                  或寫入工作目錄。按「設定工作目錄」選取資料夾。Graphviz
+                  圖檔。同一對話框可匯出本層 SVG、PNG、DOT、Graphviz、Markdown + SVG
+                  或本層 YAML。按「製作《系統企劃書》」可預覽、下載 ZIP
+                  或寫入工作目錄。Graphviz
                   會下載本層 .dot，繪圖規則與企劃書附錄相同。Markdown + SVG
                   會在目錄建立本層 .md 並將圖存入 imgs，圖檔路徑相對於
                   .md。若使用 ZIP，請先解壓縮。工作臺圖面的邊界輸入、輸出與機制寫成
@@ -1565,6 +1609,123 @@ export function Idef0Studio() {
                 </li>
               </ol>
               <small>IDEF0 工作臺 · 依 1.4 參考介面修訂</small>
+            </>
+          ) : null}
+          {modal === "new" ? (
+            <>
+              <h2>新建</h2>
+              <label>
+                系統名稱
+                <input
+                  value={newName}
+                  onChange={(event) => setNewName(event.target.value)}
+                  placeholder="未命名系統"
+                />
+              </label>
+              <h3>工作目錄設定</h3>
+              <p>
+                目前位置　<b>{folder?.name || "尚未選取"}</b>
+              </p>
+              <button
+                type="button"
+                className="go"
+                onClick={() => void chooseFolder()}
+              >
+                選擇資料夾
+              </button>{" "}
+              {folder ? (
+                <button type="button" onClick={() => void forgetFolder()}>
+                  取消指定
+                </button>
+              ) : null}
+              <p className="wb-warn">{folderInfo}</p>
+              <p>
+                在 Windows 資料夾選擇視窗按 Alt + D，貼上完整路徑，按 Enter
+                後選取該資料夾。此處只顯示資料夾名稱。重新開啟時，瀏覽器可能再次要求授權。
+              </p>
+              <button
+                type="button"
+                className="go"
+                onClick={() => {
+                  const name = newName.trim();
+                  if (!name) {
+                    alert("請輸入系統名稱");
+                    return;
+                  }
+                  setModal(null);
+                  replaceModel(createBlankModel(name));
+                }}
+              >
+                建立
+              </button>
+            </>
+          ) : null}
+          {modal === "export" ? (
+            <>
+              <h2>匯出</h2>
+              <label className="plan-template">
+                文件範本
+                <select
+                  aria-label="文件範本"
+                  value={planTemplate}
+                  onChange={(event) =>
+                    setPlanTemplate(event.target.value === "2" ? "2" : "1")
+                  }
+                >
+                  <option value="1">範本一</option>
+                  <option value="2">範本二</option>
+                </select>
+              </label>
+              <h3>存檔目錄路徑</h3>
+              <p>
+                目前位置　<b>{folder?.name || "尚未選取"}</b>
+              </p>
+              <button
+                type="button"
+                className="go"
+                onClick={() => void chooseFolder()}
+              >
+                選擇資料夾
+              </button>{" "}
+              {folder ? (
+                <button type="button" onClick={() => void forgetFolder()}>
+                  取消指定
+                </button>
+              ) : null}
+              <p className="wb-warn">{folderInfo}</p>
+              <p>
+                瀏覽器只顯示資料夾名稱。在 Windows 資料夾選擇視窗按 Alt + D，貼上完整路徑後選取該資料夾。
+              </p>
+              <hr />
+              <h3>本層匯出</h3>
+              <label className="plan-template">
+                格式
+                <select
+                  aria-label="本層匯出格式"
+                  value={exportFormat}
+                  onChange={(event) => setExportFormat(event.target.value)}
+                >
+                  <option>SVG</option>
+                  <option>PNG</option>
+                  <option>DOT</option>
+                  <option>Graphviz</option>
+                  <option value="Markdown">Markdown + SVG</option>
+                  <option value="zip">Markdown + SVG（ZIP）</option>
+                  <option>本層 YAML</option>
+                </select>
+              </label>
+              <div className="wb-bar">
+                <button
+                  type="button"
+                  className="go"
+                  onClick={() => void exportCurrent()}
+                >
+                  匯出本層
+                </button>
+                <button type="button" className="go" onClick={downloadPlanning}>
+                  匯出企統企劃書
+                </button>
+              </div>
             </>
           ) : null}
           {modal === "folder" ? (
@@ -1645,7 +1806,7 @@ export function Idef0Studio() {
               </label>
               <details>
                 <summary>補充企劃資料（選填）</summary>
-                <p>產生時一併記入目前模型。若要保留，請另按「儲存專案」。</p>
+                <p>產生時一併記入目前模型。若要保留，請另按「儲存」。</p>
                 {PLAN_LABELS.map(([key, label]) => (
                   <label key={key}>
                     {label}

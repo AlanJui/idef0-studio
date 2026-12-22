@@ -10,6 +10,7 @@ import {
 import type { Activity, IcomItem, IcomKind, Idef0Model } from "./types";
 import { ICOM_ORDER } from "./types";
 import { renderPlanningDot } from "./render-planning-dot";
+import { withResolvedIcom } from "./icom-ref";
 import { deriveBoundary, verifyModel } from "./verify";
 
 export const PLANNING_DOCUMENT_FILENAME = "系統企劃書.md";
@@ -201,6 +202,7 @@ function graphvizAppendix(model: Idef0Model): string[] {
 }
 
 export function renderPlanningDocument(model: Idef0Model): string {
+  model = withResolvedIcom(model);
   const context = contextActivity(model);
   const purpose = purposeText(model, context);
   const gaps = collectGaps(model);

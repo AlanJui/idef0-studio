@@ -32,6 +32,8 @@ import {
   insertIcomFlow,
   parseIcomField,
 } from "./icom-picker";
+import { canonicalizeModel, remapChildIcomCodes, resolveItem } from "./icom-ref";
+import { findActivity, updateActivity } from "./model";
 
 function segmentCrossesBox(start: Point, end: Point, box: LayoutBox): boolean {
   const left = Math.min(start.x, end.x);
@@ -65,7 +67,11 @@ test("可解析使用者提供的 A-0 與 A0 YAML", () => {
   assert.equal(model.systemName, "閩音詩詞MV産生器");
   assert.equal(model.diagrams["A-0"].activities[0]?.inputs[0]?.name, "漢字注音工作表");
   assert.equal(model.diagrams.A0.activities.length, 4);
-  assert.equal(model.diagrams.A0.activities[3]?.mechanisms[0]?.name, "操作介面");
+  assert.equal(model.diagrams.A0.activities[3]?.mechanisms[0]?.code, "M1");
+  assert.equal(
+    resolveItem(model, "A0", "mechanism", model.diagrams.A0.activities[3]!.mechanisms[0]!).name,
+    "操作介面",
+  );
 });
 
 test("範例模型的輸入輸出邊界一致，機制尚未全部下放", () => {
@@ -556,8 +562,16 @@ test("客戶訂單履行系統範例含 A-0、A0、A2、A21，並補上缺漏控
 
   const a211 = model.diagrams.A21.activities[0];
   const a212 = model.diagrams.A21.activities[1];
-  assert.equal(a211?.controls[0]?.name, "訂單處理政策（含庫存與出貨規則）");
-  assert.equal(a212?.controls[0]?.name, "訂單處理政策（含庫存與出貨規則）");
+  assert.equal(a211?.controls[0]?.code, "C1");
+  assert.equal(a212?.controls[0]?.code, "C1");
+  assert.equal(
+    resolveItem(model, "A21", "control", a211!.controls[0]!).name,
+    "訂單處理政策（含庫存與出貨規則）",
+  );
+  assert.equal(
+    resolveItem(model, "A21", "control", a212!.controls[0]!).name,
+    "訂單處理政策（含庫存與出貨規則）",
+  );
   assert.ok(a211?.outputs.length);
   assert.ok(a212?.outputs.length);
   assert.match(a211?.note ?? "", /補上控制/);
@@ -648,4 +662,64 @@ test("範本二會列入再分解的子圖", () => {
   assert.match(markdown, /### A1　製作漢字標音網頁/);
   assert.match(markdown, /!\[A1 功能分解圖\]\(\.\/imgs\/a1\.svg\)/);
   assert.match(markdown, /A11/);
+});
+
+test("下層邊界 ICOM 只存編號，上層改名後下層跟著更新", () => {
+  let model = loadSampleModel();
+  const a1 = model.diagrams.A0.activities[0];
+  const a4 = model.diagrams.A0.activities[3];
+  assert.equal(a1?.inputs[0]?.code, "I1");
+  assert.equal(a1?.inputs[0]?.name, "");
+  assert.equal(a4?.outputs[0]?.code, "O1");
+  assert.equal(a4?.mechanisms[0]?.code, "M1");
+  assert.equal(model.diagrams.A0.activities[1]?.outputs[0]?.name, "閩音誦讀語音");
+  assert.equal(model.diagrams.A0.activities[1]?.outputs[0]?.code, undefined);
+
+  model.diagrams.A0.activities[1]?.mechanisms.push({
+    name: "語音合成器",
+    type: "TTS語音合成器",
+  });
+  model = canonicalizeModel(model);
+  assert.equal(model.diagrams.A0.activities[1]?.mechanisms[0]?.code, "M3");
+  const before = findActivity(model, "A0")!.activity;
+  model = updateActivity(model, "A-0", "A0", (activity) => ({
+    ...activity,
+    mechanisms: activity.mechanisms.map((item, index) =>
+      index === 2 ? { name: "TTS API", type: "TTS API" } : item,
+    ),
+  }));
+  const after = findActivity(model, "A0")!.activity;
+  model = canonicalizeModel(remapChildIcomCodes(model, "A0", before, after));
+  assert.equal(model.diagrams["A-0"].activities[0]?.mechanisms[2]?.name, "TTS API");
+  assert.equal(model.diagrams.A0.activities[1]?.mechanisms[0]?.code, "M3");
+  assert.equal(
+    resolveItem(model, "A0", "mechanism", model.diagrams.A0.activities[1]!.mechanisms[0]!).name,
+    "TTS API",
+  );
+  const svg = renderDiagramSvg(model, "A0");
+  assert.match(svg, /M3 TTS API/);
+  assert.doesNotMatch(svg, /上下層型別不一致/);
+  const issues = analyzeCurrent(model, "A0").issues.map((issue) => issue.msg).join("\n");
+  assert.doesNotMatch(issues, /語音合成器/);
+  assert.doesNotMatch(issues, /上下層型別不一致/);
+});
+
+test("舊檔下層仍寫名稱時會遷移成 ICOM 編號", () => {
+  const model = parseImportedYaml([
+    { name: "a-0.yaml", text: SAMPLE_A_MINUS_0_YAML },
+    { name: "a0.yaml", text: SAMPLE_A0_YAML },
+  ]);
+  assert.equal(model.diagrams.A0.activities[0]?.inputs[0]?.code, "I1");
+  const dumped = dumpProjectYaml(model);
+  assert.match(dumped, /(?:^|\n)\s*-\s+I1\s*(?:\n|$)/);
+  assert.doesNotMatch(
+    dumped,
+    /process:[\s\S]*name: 漢字注音工作表/,
+  );
+  const roundtrip = projectToModel(parseProjectTree(dumped));
+  assert.equal(roundtrip.diagrams.A0.activities[0]?.inputs[0]?.code, "I1");
+  assert.equal(
+    resolveItem(roundtrip, "A0", "input", roundtrip.diagrams.A0.activities[0]!.inputs[0]!).name,
+    "漢字注音工作表",
+  );
 });

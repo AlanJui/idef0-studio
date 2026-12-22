@@ -6,6 +6,7 @@ import {
   parentDiagramNode,
   uniqueItems,
 } from "./model";
+import { withResolvedIcom } from "./icom-ref";
 import type {
   Activity,
   IcomItem,
@@ -175,6 +176,7 @@ export function verifyDiagramPair(
 }
 
 export function verifyModel(model: Idef0Model): VerifyIssue[] {
+  model = withResolvedIcom(model);
   const issues: VerifyIssue[] = [];
   const context = contextActivity(model);
   if (!context) {
@@ -221,6 +223,7 @@ export function verifyCurrent(
   model: Idef0Model,
   node: string
 ): VerifyIssue[] {
+  model = withResolvedIcom(model);
   if (node === "A-0") {
     const context = contextActivity(model);
     const children = model.diagrams.A0?.activities;

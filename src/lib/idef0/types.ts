@@ -3,6 +3,8 @@ export type IcomKind = "input" | "control" | "output" | "mechanism";
 export type IcomItem = {
   name: string;
   type: string;
+  /** Parent ICOM code such as M3. Child diagrams store this instead of name+type. */
+  code?: string;
 };
 
 export type Activity = {

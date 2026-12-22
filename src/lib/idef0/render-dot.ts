@@ -1,3 +1,4 @@
+import { withResolvedIcom } from "./icom-ref";
 import { itemKey, itemLabel } from "./model";
 import { deriveBoundary } from "./verify";
 import { ICOM_COLOR, type Idef0Model } from "./types";
@@ -7,6 +8,7 @@ function q(value: string): string {
 }
 
 export function renderDiagramDot(model: Idef0Model, node: string): string {
+  model = withResolvedIcom(model);
   const diagram = model.diagrams[node];
   if (!diagram) return `digraph ${q(node)} {\n}\n`;
 
