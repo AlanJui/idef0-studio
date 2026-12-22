@@ -685,7 +685,7 @@ test("下層邊界 ICOM 只存編號，上層改名後下層跟著更新", () =>
   model = updateActivity(model, "A-0", "A0", (activity) => ({
     ...activity,
     mechanisms: activity.mechanisms.map((item, index) =>
-      index === 2 ? { name: "TTS API", type: "TTS API" } : item,
+      index === 2 ? { name: "TTS API", type: "" } : item,
     ),
   }));
   const after = findActivity(model, "A0")!.activity;
@@ -696,8 +696,12 @@ test("下層邊界 ICOM 只存編號，上層改名後下層跟著更新", () =>
     resolveItem(model, "A0", "mechanism", model.diagrams.A0.activities[1]!.mechanisms[0]!).name,
     "TTS API",
   );
+  const contextSvg = renderDiagramSvg(model, "A-0");
   const svg = renderDiagramSvg(model, "A0");
+  assert.match(contextSvg, /M3 TTS API/);
   assert.match(svg, /M3 TTS API/);
+  assert.doesNotMatch(contextSvg, /TTS語音合成器/);
+  assert.doesNotMatch(svg, /TTS語音合成器/);
   assert.doesNotMatch(svg, /上下層型別不一致/);
   const issues = analyzeCurrent(model, "A0").issues.map((issue) => issue.msg).join("\n");
   assert.doesNotMatch(issues, /語音合成器/);
