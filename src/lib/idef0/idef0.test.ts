@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { loadSampleModel, SAMPLE_A0_YAML, SAMPLE_A_MINUS_0_YAML } from "./sample";
+import {
+  loadOrderSampleModel,
+  loadSampleModel,
+  SAMPLE_A0_YAML,
+  SAMPLE_A_MINUS_0_YAML,
+} from "./sample";
 import { parseImportedYaml, dumpAMinus0Yaml, dumpDecompositionYaml } from "./yaml";
 import { verifyCurrent, verifyModel } from "./verify";
 import { renderDiagramSvg } from "./render-svg";
@@ -491,6 +496,82 @@ test("圖面滾輪：一般滾輪上下捲動、Shift 左右捲動、Ctrl 縮放
     }),
     { type: "zoom", factor: 1 / 1.12 },
   );
+});
+
+test("工作臺邊界 ICOM 寫成代號加名稱，內部流只寫名稱", () => {
+  const model = loadSampleModel();
+  const context = renderDiagramSvg(model, "A-0");
+  assert.match(context, /I1 漢字注音工作表 \(Excel檔案\)/);
+  assert.match(context, /O1 閩音詩詞MV影片 \(\.mp4檔案\)/);
+  assert.match(context, /M1 操作介面 網頁介面/);
+  assert.match(context, /M2 影片合成器/);
+  assert.match(context, /M3 語音合成器 TTS語音合成器/);
+  assert.match(context, /M4 字幕合成器/);
+  assert.doesNotMatch(context, /I: /);
+  assert.doesNotMatch(context, /I1:/);
+
+  const child = renderDiagramSvg(model, "A0");
+  assert.match(child, /I1 漢字注音工作表 \(Excel檔案\)/);
+  assert.match(child, /O1 閩音詩詞MV影片 \(\.mp4檔案\)/);
+  assert.match(child, /M1 操作介面 網頁介面/);
+  assert.match(child, /漢字標音網頁 \(HTML檔案\)/);
+  assert.doesNotMatch(child, /I1 漢字標音網頁/);
+  assert.doesNotMatch(child, /O1 漢字標音網頁/);
+  assert.match(child, />A1</);
+  assert.match(child, />A4</);
+});
+
+test("客戶訂單履行系統範例含 A-0、A0、A2、A21，並補上缺漏控制", () => {
+  const model = loadOrderSampleModel();
+  assert.equal(model.systemName, "客戶訂單履行系統");
+  assert.equal(model.diagrams["A-0"].activities[0]?.controls[0]?.name, "訂單處理政策（含庫存與出貨規則）");
+  assert.equal(model.diagrams["A-0"].activities[0]?.mechanisms[0]?.name, "訂單管理／ERP 系統");
+  assert.deepEqual(
+    Object.keys(model.diagrams).sort(),
+    ["A-0", "A0", "A2", "A21"].sort((a, b) => a.localeCompare(b)),
+  );
+  assert.equal(model.diagrams.A0.activities.map((item) => item.id).join(","), "A1,A2,A3");
+  assert.equal(model.diagrams.A2.activities.map((item) => item.id).join(","), "A21,A22,A23");
+  assert.equal(model.diagrams.A21.activities.map((item) => item.id).join(","), "A211,A212,A213");
+
+  const a211 = model.diagrams.A21.activities[0];
+  const a212 = model.diagrams.A21.activities[1];
+  assert.equal(a211?.controls[0]?.name, "訂單處理政策（含庫存與出貨規則）");
+  assert.equal(a212?.controls[0]?.name, "訂單處理政策（含庫存與出貨規則）");
+  assert.ok(a211?.outputs.length);
+  assert.ok(a212?.outputs.length);
+  assert.match(a211?.note ?? "", /補上控制/);
+  assert.match(a212?.note ?? "", /補上控制/);
+
+  const context = renderDiagramSvg(model, "A-0");
+  assert.match(context, /I1 客戶訂單/);
+  assert.match(context, /C1 訂單處理政策（含庫存與出貨規則）/);
+  assert.match(context, /C2 服務水準規範（含交期規則）/);
+  assert.match(context, /O1 已交付訂單/);
+  assert.match(context, /O2 履行紀錄/);
+  assert.match(context, /M1 訂單管理／ERP 系統/);
+  assert.match(context, /M2 作業人員與物流設備/);
+  assert.match(context, />A0</);
+
+  const a0 = renderDiagramSvg(model, "A0");
+  assert.match(a0, /I1 客戶訂單/);
+  assert.match(a0, /O1 已交付訂單/);
+  assert.match(a0, /O2 履行紀錄/);
+  assert.match(a0, /已確認訂單/);
+  assert.doesNotMatch(a0, /I1 已確認訂單/);
+  assert.doesNotMatch(a0, /O1 已確認訂單/);
+
+  const a2 = renderDiagramSvg(model, "A2");
+  assert.match(a2, /I1 已確認訂單/);
+  assert.match(a2, /庫存確認結果/);
+  assert.doesNotMatch(a2, /I1 庫存確認結果/);
+
+  const a21 = renderDiagramSvg(model, "A21");
+  assert.match(a21, /I1 已確認訂單/);
+  assert.match(a21, /C1 訂單處理政策（含庫存與出貨規則）/);
+  assert.match(a21, /O1 庫存確認結果/);
+  assert.match(a21, /解析後訂單明細/);
+  assert.doesNotMatch(a21, /O1 解析後訂單明細/);
 });
 
 test("範本二會列入再分解的子圖", () => {

@@ -38,7 +38,7 @@ import {
 } from "@/lib/idef0/render-planning-md-v2";
 import { layoutDiagram } from "@/lib/idef0/layout";
 import { renderDiagramSvg } from "@/lib/idef0/render-svg";
-import { loadSampleModel } from "@/lib/idef0/sample";
+import { loadOrderSampleModel, loadSampleModel } from "@/lib/idef0/sample";
 import { interpretViewportWheel } from "@/lib/idef0/viewport-wheel";
 import type {
   Activity,
@@ -938,6 +938,15 @@ export function Idef0Studio() {
         >
           範例
         </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (!guardDirty()) return;
+            replaceModel(loadOrderSampleModel());
+          }}
+        >
+          訂單範例
+        </button>
         <button type="button" onClick={() => fileRef.current?.click()}>
           匯入 YAML
         </button>
@@ -1470,7 +1479,8 @@ export function Idef0Studio() {
                   同層輸出與其他功能的輸入或控制同名即連線。型別不同會提醒。外部輸出若也供內部使用，請在上層明列。多個來源請用不同名稱區分。
                 </li>
                 <li>
-                  範例中選 A2，分配語音合成器。A3 分配字幕合成器，A4
+                  「範例」載入閩音詩詞MV産生器；「訂單範例」載入客戶訂單履行系統。範例中選
+                  A2，分配語音合成器。A3 分配字幕合成器，A4
                   分配影片合成器。試在 A2 加入控制「語速」，再按「補入上層」。
                 </li>
                 <li>
@@ -1488,7 +1498,8 @@ export function Idef0Studio() {
                   或寫入工作目錄。按「設定工作目錄」選取資料夾。Graphviz
                   會下載本層 .dot，繪圖規則與企劃書附錄相同。Markdown + SVG
                   會在目錄建立本層 .md 並將圖存入 imgs，圖檔路徑相對於
-                  .md。若使用 ZIP，請先解壓縮。
+                  .md。若使用 ZIP，請先解壓縮。工作臺圖面的邊界箭頭寫成
+                  I1 名稱，內部流只寫名稱。
                 </li>
                 <li>
                   圖面滾輪：一般滾輪上下捲動，Shift

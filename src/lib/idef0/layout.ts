@@ -1,4 +1,6 @@
-import { itemKey, itemLabel, parentDiagramNode } from "./model";
+import { parentForDiagram } from "./analyze";
+import { boundaryIcomLabel, workbenchItemName } from "./icom-label";
+import { itemKey } from "./model";
 import type { Activity, Diagram, IcomItem, IcomKind, Idef0Model } from "./types";
 
 export type Point = { x: number; y: number };
@@ -79,6 +81,49 @@ function sidePorts(count: number, start: number, length: number): number[] {
   return Array.from({ length: count }, (_, index) => start + pad + (usable * index) / (count - 1));
 }
 
+function labelPixelWidth(text: string): number {
+  return [...text].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 12.5 : 7.2), 0);
+}
+
+function sideLabelOverflow(labels: string[], boxW: number): number {
+  if (labels.length === 0) return 0;
+  const xs = sidePorts(labels.length, 0, boxW);
+  let overflow = 0;
+  labels.forEach((label, index) => {
+    const half = labelPixelWidth(label) / 2;
+    overflow = Math.max(overflow, half - xs[index], half - (boxW - xs[index]));
+  });
+  return Math.max(0, overflow);
+}
+
+function boxWidthForSideLabels(labels: string[], minWidth: number, rows = 1): number {
+  if (labels.length === 0) return minWidth;
+  if (labels.length === 1) {
+    return Math.max(minWidth, Math.ceil(labelPixelWidth(labels[0]) + 20));
+  }
+  let width = minWidth;
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const xs = sidePorts(labels.length, 0, width);
+    let fits = true;
+    for (let i = 0; i < labels.length; i += 1) {
+      for (let j = i + 1; j < labels.length; j += 1) {
+        if (rows > 1 && i % rows !== j % rows) continue;
+        const gap =
+          Math.abs(xs[j] - xs[i]) -
+          (labelPixelWidth(labels[i]) + labelPixelWidth(labels[j])) / 2;
+        if (gap < 10) {
+          fits = false;
+          width += 28;
+          break;
+        }
+      }
+      if (!fits) break;
+    }
+    if (fits) return Math.ceil(width);
+  }
+  return Math.ceil(width);
+}
+
 function polyline(points: Point[]): Point[] {
   const cleaned: Point[] = [];
   for (const point of points) {
@@ -144,11 +189,23 @@ function layoutContext(model: Idef0Model, diagram: Diagram): DiagramLayout {
   const controls = activity?.controls ?? [];
   const outputs = activity?.outputs ?? [];
   const mechanisms = activity?.mechanisms ?? [];
+  const parent = parentForDiagram(model, diagram.node) ?? activity;
 
-  const left = 280;
+  const left = 320;
   const top = 150 + Math.max(0, controls.length - 1) * 18;
-  const boxW = Math.max(CONTEXT_W, mechanisms.length > 2 ? 460 : CONTEXT_W);
-  const width = Math.max(1120, left + boxW + 340);
+  const controlLabels = controls.map((item) =>
+    boundaryIcomLabel("control", parent?.controls ?? controls, item),
+  );
+  const mechanismLabels = mechanisms.map((item) =>
+    boundaryIcomLabel("mechanism", parent?.mechanisms ?? mechanisms, item),
+  );
+  const boxW = Math.max(
+    CONTEXT_W,
+    mechanisms.length > 2 ? 460 : CONTEXT_W,
+    boxWidthForSideLabels(controlLabels, CONTEXT_W),
+    boxWidthForSideLabels(mechanismLabels, CONTEXT_W, mechanisms.length > 2 ? 2 : 1),
+  );
+  const width = Math.max(1120, left + boxW + 420);
   const mechRows = mechanisms.length > 2 ? 2 : mechanisms.length > 0 ? 1 : 0;
   const height = Math.max(560, top + CONTEXT_H + 120 + mechRows * 36);
   const box: LayoutBox = {
@@ -170,7 +227,7 @@ function layoutContext(model: Idef0Model, diagram: Diagram): DiagramLayout {
     labels.push({
       id: `in-${index}`,
       kind: "input",
-      text: itemLabel(item),
+      text: boundaryIcomLabel("input", parent?.inputs ?? inputs, item),
       x: box.x - 28,
       y: y + 4,
       anchor: "end",
@@ -191,7 +248,7 @@ function layoutContext(model: Idef0Model, diagram: Diagram): DiagramLayout {
     labels.push({
       id: `out-${index}`,
       kind: "output",
-      text: itemLabel(item),
+      text: boundaryIcomLabel("output", parent?.outputs ?? outputs, item),
       x: box.x + box.w + 28,
       y: y + 4,
       anchor: "start",
@@ -212,7 +269,7 @@ function layoutContext(model: Idef0Model, diagram: Diagram): DiagramLayout {
     labels.push({
       id: `ctrl-${index}`,
       kind: "control",
-      text: itemLabel(item),
+      text: boundaryIcomLabel("control", parent?.controls ?? controls, item),
       x,
       y: box.y - 36,
       anchor: "middle",
@@ -235,7 +292,7 @@ function layoutContext(model: Idef0Model, diagram: Diagram): DiagramLayout {
     labels.push({
       id: `mech-${index}`,
       kind: "mechanism",
-      text: itemLabel(item),
+      text: boundaryIcomLabel("mechanism", parent?.mechanisms ?? mechanisms, item),
       x,
       y: labelY,
       anchor: "middle",
@@ -264,18 +321,87 @@ function layoutContext(model: Idef0Model, diagram: Diagram): DiagramLayout {
 function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout {
   const activities = diagram.activities;
   const n = activities.length;
-  const parentNode = parentDiagramNode(diagram.node) ?? "上層";
+  const parent = parentForDiagram(model, diagram.node);
   const maxOutputs = Math.max(
     1,
     ...activities.map((activity) => activity.outputs.filter((item) => itemKey(item)).length)
   );
-  const channelGap = Math.max(88, 36 + maxOutputs * 16);
-  const left = 300;
+  const produced = producedBy(activities);
+  const boxW = Math.max(
+    BOX_W,
+    ...activities.map((activity) => {
+      const controlLabels = activity.controls
+        .filter((item) => {
+          const key = itemKey(item);
+          return key && !produced.has(key);
+        })
+        .map((item) => boundaryIcomLabel("control", parent?.controls ?? [], item));
+      const mechanismLabels = activity.mechanisms
+        .filter((item) => itemKey(item))
+        .map((item) => boundaryIcomLabel("mechanism", parent?.mechanisms ?? [], item));
+      return Math.max(
+        boxWidthForSideLabels(controlLabels, BOX_W),
+        boxWidthForSideLabels(mechanismLabels, BOX_W),
+      );
+    }),
+  );
+  const sideOverflow = Math.max(
+    0,
+    ...activities.map((activity) => {
+      const controlLabels = activity.controls
+        .filter((item) => {
+          const key = itemKey(item);
+          return key && !produced.has(key);
+        })
+        .map((item) => boundaryIcomLabel("control", parent?.controls ?? [], item));
+      const mechanismLabels = activity.mechanisms
+        .filter((item) => itemKey(item))
+        .map((item) => boundaryIcomLabel("mechanism", parent?.mechanisms ?? [], item));
+      return Math.max(
+        sideLabelOverflow(controlLabels, boxW),
+        sideLabelOverflow(mechanismLabels, boxW),
+      );
+    }),
+  );
+  const internalLabelWidth = Math.max(
+    0,
+    ...activities.flatMap((activity) =>
+      activity.outputs.map((item) => labelPixelWidth(workbenchItemName(item, "output"))),
+    ),
+  );
+  const boundaryInputWidth = Math.max(
+    0,
+    ...activities.flatMap((activity) =>
+      activity.inputs
+        .filter((item) => {
+          const key = itemKey(item);
+          return key && !produced.has(key);
+        })
+        .map((item) =>
+          labelPixelWidth(boundaryIcomLabel("input", parent?.inputs ?? [], item)),
+        ),
+    ),
+  );
+  const boundaryOutputWidth = Math.max(
+    0,
+    ...activities.flatMap((activity) =>
+      activity.outputs.map((item) =>
+        labelPixelWidth(boundaryIcomLabel("output", parent?.outputs ?? [], item)),
+      ),
+    ),
+  );
+  const channelGap = Math.max(
+    88,
+    36 + maxOutputs * 16,
+    sideOverflow * 2 + 48,
+    internalLabelWidth + sideOverflow + 40,
+  );
+  const left = Math.max(360, boundaryInputWidth + 64);
   const top = 108;
-  const stepX = BOX_W + channelGap;
-  const stepY = 168;
-  const width = left + (n - 1) * stepX + BOX_W + 300;
-  const height = top + (n - 1) * stepY + BOX_H + 96;
+  const stepX = boxW + channelGap;
+  const stepY = 188;
+  const width = left + (n - 1) * stepX + boxW + Math.max(340, boundaryOutputWidth + 72);
+  const height = top + (n - 1) * stepY + BOX_H + 110;
 
   const boxes: LayoutBox[] = activities.map((activity, index) => ({
     id: activity.id,
@@ -283,12 +409,12 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
     name: activity.name,
     x: left + index * stepX,
     y: top + index * stepY,
-    w: BOX_W,
+    w: boxW,
     h: BOX_H,
   }));
   const boxById = new Map(boxes.map((box) => [box.id, box]));
   const bags = bagsFor(activities);
-  const producers = producedBy(activities);
+  const producers = produced;
 
   const labels: LayoutLabel[] = [];
   const arrows: LayoutArrow[] = [];
@@ -316,7 +442,7 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
       labels.push({
         id: `ext-in-${activity.id}-${index}`,
         kind: "input",
-        text: itemLabel(item),
+        text: boundaryIcomLabel("input", parent?.inputs ?? [], item),
         x: box.x - 44,
         y: port + 4,
         anchor: "end",
@@ -347,7 +473,7 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
       labels.push({
         id: `ext-out-${activity.id}-${index}`,
         kind: "output",
-        text: itemLabel(item),
+        text: boundaryIcomLabel("output", parent?.outputs ?? [], item),
         x: box.x + box.w + 44,
         y: port + 4,
         anchor: "start",
@@ -362,7 +488,7 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
       labels.push({
         id: `ext-ctrl-${activity.id}-${index}`,
         kind: "control",
-        text: `${parentNode}: ${itemLabel(item)}`,
+        text: boundaryIcomLabel("control", parent?.controls ?? [], item),
         x: port,
         y: box.y - 34,
         anchor: "middle",
@@ -386,7 +512,7 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
       labels.push({
         id: `ext-mech-${activity.id}-${index}`,
         kind: "mechanism",
-        text: `${parentNode}: ${itemLabel(item)}`,
+        text: boundaryIcomLabel("mechanism", parent?.mechanisms ?? [], item),
         x: port,
         y: labelY,
         anchor: "middle",
@@ -419,7 +545,8 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
         0,
         activity.outputs.findIndex((item) => itemKey(item) === key)
       );
-      const channelX = producerBox.x + producerBox.w + 18 + siblingIndex * 14;
+      const channelX =
+        producerBox.x + producerBox.w + Math.max(18, sideOverflow + 16) + siblingIndex * 14;
       arrows.push({
         id: `int-trunk-${activity.id}-${key}`,
         kind: "output",
@@ -432,7 +559,7 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
       labels.push({
         id: `int-label-${activity.id}-${key}`,
         kind: "output",
-        text: itemLabel(output),
+        text: workbenchItemName(output, "output"),
         x: channelX + 8,
         y: outPort - 8,
         anchor: "start",
