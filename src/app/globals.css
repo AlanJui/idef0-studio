@@ -81,7 +81,8 @@ button:hover, .active { background: #def4ef; color: #006555; }
 }
 .wb-svg svg { box-shadow: 0 3px 13px #14364a14; display: block; width: 100%; height: 100%; }
 .wb-svg [data-activity] { cursor: pointer; }
-.wb-edit input, .wb-edit textarea, .wb-modal textarea { width: 100%; margin: 4px 0 8px; }
+.wb-edit input, .wb-edit textarea, .wb-edit select, .wb-modal textarea { width: 100%; margin: 4px 0 8px; }
+.wb-edit select { font-size: 12px; }
 .wb-edit textarea, .wb-modal textarea { resize: vertical; min-height: 63px; }
 .wb-tree small, .wb-edit small, .wb-quick-bar small { color: #61798b; }
 .wb-tree hr, .wb-edit hr, .wb-modal hr { border: none; border-top: 1px solid #dde5eb; margin: 16px 0; }
