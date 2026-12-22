@@ -335,7 +335,7 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
           const key = itemKey(item);
           return key && !produced.has(key);
         })
-        .map((item) => boundaryIcomLabel("control", parent?.controls ?? [], item));
+        .map((item) => workbenchItemName(item, "control"));
       const mechanismLabels = activity.mechanisms
         .filter((item) => itemKey(item))
         .map((item) => boundaryIcomLabel("mechanism", parent?.mechanisms ?? [], item));
@@ -353,7 +353,7 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
           const key = itemKey(item);
           return key && !produced.has(key);
         })
-        .map((item) => boundaryIcomLabel("control", parent?.controls ?? [], item));
+        .map((item) => workbenchItemName(item, "control"));
       const mechanismLabels = activity.mechanisms
         .filter((item) => itemKey(item))
         .map((item) => boundaryIcomLabel("mechanism", parent?.mechanisms ?? [], item));
@@ -488,7 +488,7 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
       labels.push({
         id: `ext-ctrl-${activity.id}-${index}`,
         kind: "control",
-        text: boundaryIcomLabel("control", parent?.controls ?? [], item),
+        text: workbenchItemName(item, "control"),
         x: port,
         y: box.y - 34,
         anchor: "middle",
