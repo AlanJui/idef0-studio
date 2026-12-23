@@ -1,79 +1,138 @@
-import { parseImportedYaml, parseProjectTree } from "./yaml";
+import { parseProjectTree } from "./yaml";
 import { projectToModel } from "./model";
 import type { Idef0Model } from "./types";
 
-export const SAMPLE_A_MINUS_0_YAML = `name: 閩音詩詞MV産生器
+export const SAMPLE_MV_YAML = `name: 閩音詩詞MV産生器
 description: 依據Excel之【漢字注音】工作表，製作：帶有語音誦讀+漢字標音字幕之閩音詩詞 MV 影片。
-inputs: [
-  { name: 漢字注音工作表, type: Excel檔案 },
-]
-outputs: [
-  { name: 閩音詩詞MV影片, type: .mp4檔案 }
-]
-controls: []
-mechanisms: [
-  { name: 操作介面, type: 網頁介面 },
-  { name: 影片合成器, type: 影片合成器 },
-  # App: 閩音 (https://minnan-voice.apps.grok.bot/)
-  { name: 語音合成器, type: TTS語音合成器 },
-  # App: 標音字幕圖 (https://piau-cards.apps.grok.bot/)
-  { name: 字幕合成器, type: 字幕合成器 }
-]
-`;
-
-export const SAMPLE_A0_YAML = `diagram: 閩音詩詞MV産生器
+note: "- 語音合成器：閩音 App（https://minnan-voice.apps.grok.bot/）使用 TTS API 將漢字成合語音"
+inputs:
+  - name: 漢字注音工作表
+    type: Excel檔案
+outputs:
+  - name: 閩音詩詞MV影片
+    type: .mp4檔案
+controls:
+  - name: 漢字標音轉換指引
+    type: 作業指南文件
+mechanisms:
+  - name: 操作介面
+    type: 網頁介面
+  - name: 影片合成器
+    type: App
+  - name: 語音合成器
+    type: App
+  - name: 字幕合成器
+    type: App
 process:
-  - id: 1
-    name: 製作漢字標音網頁
+  - name: 製作漢字標音網頁
     description: 依據Excel之【漢字注音】工作表，製作漢字標音網頁。
-    inputs: [
-      { name: 漢字注音工作表, type: Excel檔案 },
-    ]
-    outputs: [
-      { name: 漢字標音網頁, type: HTML檔案 }
-    ]
-    controls: []
+    note: |-
+      Piau-Im 專案：
+      - a100.py
+      - a200.py
+      - a300.py
+      - a400.py
+      - c200.py
+      - b000.py
+    inputs:
+      - I1
+    outputs:
+      - name: 漢字標音網頁
+        type: HTML檔案
+    controls:
+      - C1
     mechanisms: []
-  - id: 2
-    name: 製作閩南話誦讀語音
-    description: 依據【漢字標音網頁】檔案工，産出閩南話誦讀語音檔案。
-    inputs: [
-      { name: 漢字標音網頁, type: HTML檔案 },
-    ]
-    outputs: [
-      { name: 閩音誦讀語音, type: .wav檔案 },
-      { name: 閩音誦讀字幕, type: .srt檔案 },
-      { name: 字幕合成清單, type: .csv檔案 }
-    ]
-    controls: []
+    process: []
+  - name: 製作閩南話誦讀語音
+    description: 依據【漢字標音網頁】檔案，產出閩南話誦讀語音檔案。
+    note: ""
+    inputs:
+      - name: 漢字標音網頁
+        type: HTML檔案
+    outputs:
+      - name: 閩音誦讀語音
+        type: .wav檔案
+      - name: 閩音誦讀字幕
+        type: .srt檔案
+      - name: 字幕合成清單
+        type: .csv檔案
+    controls:
+      - C1
+    mechanisms:
+      - M3
+      - M4
+    process:
+      - name: 製作合成清單
+        description: ""
+        note: "App: 閩音（https://minnan-voice.apps.grok.bot/）"
+        inputs:
+          - I1
+        outputs:
+          - name: 漢字音節【合成清單】
+            type: ""
+        controls:
+          - C1
+        mechanisms:
+          - M1
+        process: []
+      - name: 製作閩語誦讀語音
+        description: ""
+        note: "App: 閩音（https://minnan-voice.apps.grok.bot/）"
+        inputs:
+          - name: 漢字音節【合成清單】
+            type: ""
+        outputs:
+          - O1
+          - O3
+        controls: []
+        mechanisms:
+          - M1
+        process: []
+      - name: 製作漢字標音字幕
+        description: ""
+        note: ""
+        inputs:
+          - name: 漢字音節【合成清單】
+            type: ""
+        outputs:
+          - O2
+        controls:
+          - C1
+        mechanisms:
+          - M2
+        process: []
+  - name: 製作圖形化漢字標音字幕
+    description: 依據【漢字標音網頁】檔案，產出閩音詩詞MV檔案。
+    note: 目前【字幕合成清單 | .csv檔案】用途定位，尚未明確。
+    inputs:
+      - name: 字幕合成清單
+        type: .csv檔案
+      - name: 閩音誦讀字幕
+        type: .srt檔案
+      - name: 漢字標音網頁
+        type: HTML檔案
+    outputs:
+      - name: 圖形化漢字標音字幕
+        type: .png檔案
+    controls:
+      - C1
     mechanisms: []
-  - id: 3
-    name: 製作圖形化漢字標音字幕
-    description: 依據【漢字標音網頁】檔案工，産出閩音詩詞MV檔案。
-    inputs: [
-      { name: 漢字標音網頁, type: HTML檔案 },
-      { name: 閩音誦讀字幕, type: .srt檔案 },
-      { name: 字幕合成清單, type: .csv檔案 }
-    ]
-    outputs: [
-      { name: 閩音詩詞MV, type: .mp4檔案 }
-    ]
+    process: []
+  - name: 製作閩音詩詞MV影片
+    description: 依據【閩音誦讀語音】與【閩音詩詞MV】檔案，產出閩音詩詞MV影片。
+    note: ""
+    inputs:
+      - name: 圖形化漢字標音字幕
+        type: .png檔案
+      - name: 閩音誦讀語音
+        type: .wav檔案
+    outputs:
+      - O1
     controls: []
-    mechanisms: []
-  - id: 4
-    name: 製作閩音詩詞MV影片
-    description: 依據【閩音誦讀語音】與【閩音詩詞MV】檔案工，産出閩音詩詞MV影片。
-    inputs: [
-      { name: 閩音誦讀語音, type: .wav檔案 },
-      { name: 閩音詩詞MV, type: .mp4檔案 }
-    ]
-    outputs: [
-      { name: 閩音詩詞MV影片, type: .mp4檔案 }
-    ]
-    controls: []
-    mechanisms: [
-      { name: 操作介面, type: 網頁介面 }
-    ]
+    mechanisms:
+      - M1
+      - M2
+    process: []
 `;
 
 export const SAMPLE_ORDER_YAML = `name: 客戶訂單履行系統
@@ -241,10 +300,7 @@ process:
 `;
 
 export function loadSampleModel(): Idef0Model {
-  return parseImportedYaml([
-    { name: "a-0.yaml", text: SAMPLE_A_MINUS_0_YAML },
-    { name: "a0.yaml", text: SAMPLE_A0_YAML },
-  ]);
+  return projectToModel(parseProjectTree(SAMPLE_MV_YAML));
 }
 
 export function loadOrderSampleModel(): Idef0Model {

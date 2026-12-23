@@ -7,7 +7,6 @@ export function workbenchItemName(item: IcomItem, kind?: IcomKind): string {
   const type = item.type.trim();
   if (!name) return type;
   if (!type || type === name) return name;
-  if (kind === "mechanism") return `${name} ${type}`;
   return `${name} (${type})`;
 }
 

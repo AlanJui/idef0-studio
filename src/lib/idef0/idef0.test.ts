@@ -3,10 +3,9 @@ import test from "node:test";
 import {
   loadOrderSampleModel,
   loadSampleModel,
-  SAMPLE_A0_YAML,
-  SAMPLE_A_MINUS_0_YAML,
+  SAMPLE_MV_YAML,
 } from "./sample";
-import { parseImportedYaml, dumpAMinus0Yaml, dumpDecompositionYaml } from "./yaml";
+import { parseImportedYaml } from "./yaml";
 import { verifyCurrent, verifyModel } from "./verify";
 import { renderDiagramSvg } from "./render-svg";
 import { renderDiagramDot } from "./render-dot";
@@ -59,11 +58,8 @@ function segmentCrossesBox(start: Point, end: Point, box: LayoutBox): boolean {
   return true;
 }
 
-test("可解析使用者提供的 A-0 與 A0 YAML", () => {
-  const model = parseImportedYaml([
-    { name: "a-0.yaml", text: SAMPLE_A_MINUS_0_YAML },
-    { name: "a0.yaml", text: SAMPLE_A0_YAML },
-  ]);
+test("可解析使用者提供的 MV 産生器 YAML", () => {
+  const model = projectToModel(parseProjectTree(SAMPLE_MV_YAML));
   assert.equal(model.systemName, "閩音詩詞MV産生器");
   assert.equal(model.diagrams["A-0"].activities[0]?.inputs[0]?.name, "漢字注音工作表");
   assert.equal(model.diagrams.A0.activities.length, 4);
@@ -72,15 +68,24 @@ test("可解析使用者提供的 A-0 與 A0 YAML", () => {
     resolveItem(model, "A0", "mechanism", model.diagrams.A0.activities[3]!.mechanisms[0]!).name,
     "操作介面",
   );
+  assert.equal(model.diagrams.A2.activities.length, 3);
+  assert.equal(model.diagrams.A2.activities[0]?.inputs[0]?.code, "I1");
+  assert.equal(
+    resolveItem(model, "A2", "input", model.diagrams.A2.activities[0]!.inputs[0]!).name,
+    "漢字標音網頁",
+  );
+  assert.equal(model.diagrams.A2.activities[0]?.mechanisms[0]?.code, "M1");
+  assert.equal(
+    resolveItem(model, "A2", "mechanism", model.diagrams.A2.activities[0]!.mechanisms[0]!).name,
+    "語音合成器",
+  );
+  assert.equal(model.diagrams.A0.activities[1]?.outputs[0]?.name, "閩音誦讀語音");
+  assert.equal(model.diagrams.A0.activities[1]?.outputs[0]?.code, undefined);
 });
 
-test("範例模型的輸入輸出邊界一致，機制尚未全部下放", () => {
+test("範例模型的輸入輸出邊界一致", () => {
   const model = loadSampleModel();
   const issues = verifyCurrent(model, "A0");
-  const messages = issues.map((issue) => issue.message).join("\n");
-  assert.match(messages, /影片合成器/);
-  assert.match(messages, /語音合成器/);
-  assert.match(messages, /字幕合成器/);
   assert.equal(
     issues.some((issue) => issue.code === "Input（輸入）-missing-parent"),
     false
@@ -88,6 +93,10 @@ test("範例模型的輸入輸出邊界一致，機制尚未全部下放", () =>
   assert.equal(
     issues.some((issue) => issue.severity === "error" && issue.code.includes("Output")),
     false
+  );
+  assert.equal(
+    issues.some((issue) => issue.code === "boundary-ok"),
+    true
   );
 });
 
@@ -147,7 +156,8 @@ test("可輸出 Graphviz 四向埠與 Mermaid 語法", () => {
   const model = loadSampleModel();
   const dot = renderDiagramDot(model, "A0");
   assert.match(dot, /A1:e -> A2:w/);
-  assert.match(dot, /EXT_MECH_0 -> A4:s/);
+  assert.match(dot, /EXT_MECH_0 -> A2:s/);
+  assert.match(dot, /EXT_MECH_2 -> A4:s/);
   assert.match(dot, /color="#9ec9d6"/);
   assert.match(dot, /color="#7dcea0"/);
   const mermaid = renderDiagramMermaid(model, "A-0");
@@ -174,7 +184,8 @@ test("可輸出 Graphviz 四向埠與 Mermaid 語法", () => {
   assert.match(downward, /A1 ~~~ A2/);
   assert.match(downward, /I0 --> A1/);
   assert.match(downward, /A4 --> O0/);
-  assert.match(downward, /M0 -\.-> A4/);
+  assert.match(downward, /M0 -\.-> A2/);
+  assert.match(downward, /M2 -\.-> A4/);
   assert.match(downward, /subgraph rowM0\[" "\]/);
   assert.doesNotMatch(downward, /M0 -\.-> core/);
   assert.doesNotMatch(downward, /subgraph rowA4/);
@@ -183,7 +194,8 @@ test("可輸出 Graphviz 四向埠與 Mermaid 語法", () => {
   const sideways = renderDiagramMermaid(model, "A0", "LR");
   assert.match(sideways, /flowchart TB/);
   assert.match(sideways, /direction LR/);
-  assert.match(sideways, /M0 -\.-> A4/);
+  assert.match(sideways, /M0 -\.-> A2/);
+  assert.match(sideways, /M2 -\.-> A4/);
 });
 
 test("A-0 由左至右且機制在下，A0 由上至下且機制在左", () => {
@@ -199,16 +211,19 @@ test("A-0 由左至右且機制在下，A0 由上至下且機制在左", () => {
   const context = renderDiagramMermaid(model, "A-0");
   assert.match(context, /flowchart TB/);
   assert.match(context, /direction LR/);
-  assert.match(context, /C0\["C 製作規範（文件）"\]/);
+  assert.match(context, /C0\["C 漢字標音轉換指引（作業指南文件）"\]/);
+  assert.match(context, /C1\["C 製作規範（文件）"\]/);
   assert.match(context, /C0 -\.-> row/);
   assert.match(context, /row ~~~ M0/);
   assert.match(context, /M0 -\.-> row/);
   const child = renderDiagramMermaid(model, "A0");
   assert.match(child, /flowchart TB/);
   assert.match(child, /direction TB/);
-  assert.match(child, /C0\["C 製作規範（文件）"\]/);
-  assert.match(child, /C0 -\.-> A1/);
-  assert.match(child, /M0 -\.-> A4/);
+  assert.match(child, /C0\["C 漢字標音轉換指引（作業指南文件）"\]/);
+  assert.match(child, /C1\["C 製作規範（文件）"\]/);
+  assert.match(child, /C1 -\.-> A1/);
+  assert.match(child, /M0 -\.-> A2/);
+  assert.match(child, /M2 -\.-> A4/);
   assert.doesNotMatch(child, /M0 -\.-> core/);
   assert.doesNotMatch(child, /C0 -\.-> core/);
   assert.doesNotMatch(child, /subgraph rowA4/);
@@ -220,27 +235,21 @@ test("A0 圖把各活動的機制、控制、輸入與輸出畫到該活動", ()
     name: "製作規範",
     type: "文件",
   });
-  model.diagrams.A0.activities[1]?.mechanisms.push({
-    name: "語音合成器",
-    type: "TTS語音合成器",
-  });
   const mermaid = renderDiagramMermaid(model, "A0");
   assert.match(mermaid, /I0 --> A1/);
   assert.match(mermaid, /A1 -->\|"漢字標音網頁（HTML檔案）"\| A2/);
   assert.match(mermaid, /A4 --> O0/);
-  assert.match(mermaid, /C0 -\.-> A1/);
+  assert.match(mermaid, /C1 -\.-> A1/);
   assert.match(mermaid, /M0 -\.-> A2/);
-  assert.match(mermaid, /M1 -\.-> A4/);
+  assert.match(mermaid, /M2 -\.-> A4/);
   assert.doesNotMatch(mermaid, /-\.-> core/);
 });
 
 test("YAML 匯出後可再匯入", () => {
   const model = loadSampleModel();
-  const roundtrip = parseImportedYaml([
-    { name: "a-0.yaml", text: dumpAMinus0Yaml(model) },
-    { name: "a0.yaml", text: dumpDecompositionYaml(model, "A0") },
-  ]);
+  const roundtrip = projectToModel(parseProjectTree(dumpProjectYaml(model)));
   assert.equal(roundtrip.diagrams.A0.activities[1]?.outputs.length, 3);
+  assert.equal(roundtrip.diagrams.A2.activities.length, 3);
   assert.equal(verifyModel(roundtrip).length > 0, true);
 });
 
@@ -255,7 +264,8 @@ test("本層 Graphviz 匯出沿用企劃書繪圖", () => {
   assert.equal(layerGraphviz(model, "A-0"), renderPlanningDot(model, "A-0"));
   assert.equal(layerGraphviz(model, "A0"), renderPlanningDot(model, "A0"));
   assert.match(layerGraphviz(model, "A-0"), /I: 漢字注音工作表/);
-  assert.match(layerGraphviz(model, "A0"), /M0:e -> A4:w/);
+  assert.match(layerGraphviz(model, "A0"), /M0:e -> A2:w/);
+  assert.match(layerGraphviz(model, "A0"), /M2:e -> A4:w/);
 });
 
 test("企劃書 Graphviz 只把活動畫進方框，並用冒號標示 ICOM", () => {
@@ -278,7 +288,8 @@ test("企劃書 Graphviz 只把活動畫進方框，並用冒號標示 ICOM", ()
   assert.match(child, /M: 操作介面/);
   assert.match(child, /製作閩音詩詞MV影片/);
   assert.match(child, />A4　</);
-  assert.match(child, /M0:e -> A4:w/);
+  assert.match(child, /M0:e -> A2:w/);
+  assert.match(child, /M2:e -> A4:w/);
   assert.doesNotMatch(child, /A4 製作閩音詩詞MV影片/);
 
   model.diagrams["A-0"].activities[0]?.controls.push({
@@ -294,8 +305,8 @@ test("企劃書 Graphviz 只把活動畫進方框，並用冒號標示 ICOM", ()
   assert.match(controlledContext, /C0:s -> A0:c0:n/);
   const controlledChild = renderPlanningDot(model, "A0");
   assert.match(controlledChild, /C: 製作規範/);
-  assert.match(controlledChild, /rank=same; A1; C0/);
-  assert.match(controlledChild, /C0:w -> A1:e/);
+  assert.match(controlledChild, /C: 漢字標音轉換指引/);
+  assert.match(controlledChild, /C1:w -> A1:e/);
 });
 
 test("系統企劃書檔名固定為 系統企劃書.md", () => {
@@ -315,11 +326,12 @@ test("範例模型可產生繁中系統企劃書，且只使用模型既有內�
   assert.match(markdown, /A2 製作閩南話誦讀語音/);
   assert.match(markdown, /A1 → A2：漢字標音網頁（HTML檔案）/);
   assert.match(markdown, /## 4\. ICOM 摘要/);
-  assert.match(markdown, /語音合成器（TTS語音合成器）/);
+  assert.match(markdown, /語音合成器（App）/);
+  assert.match(markdown, /漢字標音轉換指引（作業指南文件）/);
   assert.match(markdown, /## 5\. 上下層邊界說明/);
   assert.match(markdown, /依下層活動推得的邊界/);
   assert.match(markdown, /## 6\. 待釐清的邊界問題/);
-  assert.match(markdown, /字幕合成器、影片合成器、語音合成器/);
+  assert.match(markdown, /目前未發現待釐清的上下層邊界問題/);
   assert.match(markdown, /## 7\. 模型完整度/);
   assert.match(markdown, /## 附錄/);
   assert.match(markdown, /以下 IDEF0 塑模圖，由 Graphviz 繪製而成。/);
@@ -329,12 +341,13 @@ test("範例模型可產生繁中系統企劃書，且只使用模型既有內�
   assert.match(markdown, /I: 漢字注音工作表/);
   assert.match(markdown, /O: 閩音詩詞MV影片/);
   assert.match(markdown, /M: 操作介面/);
-  assert.match(markdown, /M0:e -> A4:w/);
+  assert.match(markdown, /M0:e -> A2:w/);
+  assert.match(markdown, /### A2 製作閩南話誦讀語音/);
   assert.doesNotMatch(markdown, /```mermaid/);
   assert.match(markdown, /<B>閩音詩詞MV産生器<\/B>/);
   assert.match(markdown, /漢字注音工作表/);
   assert.match(markdown, /製作漢字標音網頁/);
-  assert.doesNotMatch(markdown, /minnan-voice/);
+  assert.match(markdown, /minnan-voice/);
   assert.doesNotMatch(markdown, /預算|時程|利害關係人/);
 });
 
@@ -376,14 +389,15 @@ test("專案 YAML 可來回轉換並保留附註", () => {
   assert.equal(modelToProject(roundtrip).process.length, 4);
 });
 
-test("本圖檢核會列出尚未下放的機制", () => {
+test("本圖檢核在範例機制已下放時不再列出未分配", () => {
   const issues = analyzeCurrent(loadSampleModel(), "A0").issues.map((issue) => issue.msg);
-  assert.equal(issues.some((msg) => msg.includes("語音合成器")), true);
-  assert.equal(issues.some((msg) => msg.includes("未分配")), true);
+  assert.equal(issues.some((msg) => msg.includes("語音合成器")), false);
+  assert.equal(issues.some((msg) => msg.includes("未分配")), false);
 });
 
 test("有附註時企劃書會列入附註，且仍保留 Graphviz 附錄", () => {
   const model = loadSampleModel();
+  model.note = "系統邊界說明";
   model.diagrams["A-0"].activities[0].note = "系統邊界說明";
   const markdown = renderPlanningDocument(model);
   assert.match(markdown, /系統附註：系統邊界說明/);
@@ -400,17 +414,18 @@ test("範本二依上傳企劃書範本產生表格、圖檔與檢核清單", ()
   assert.match(markdown, /編製日期　2026-12-21/);
   assert.match(markdown, /## 1\. 企劃摘要/);
   assert.match(markdown, /系統接收「漢字注音工作表」，交付「閩音詩詞MV影片」。/);
-  assert.match(markdown, /第一層包含 4 項作業。全案共 4 項子功能，其中 4 項尚未再分解。/);
+  assert.match(markdown, /第一層包含 4 項作業。全案共 7 項子功能，其中 6 項尚未再分解。/);
   assert.match(markdown, /!\[A-0 系統黑箱\]\(\.\/imgs\/a-0\.svg\)/);
   assert.match(markdown, /\| I1 \| 輸入 \| 漢字注音工作表 \| Excel檔案 \|/);
-  assert.match(markdown, /\| — \| 控制 \| 未列出 \| — \|/);
+  assert.match(markdown, /\| C1 \| 控制 \| 漢字標音轉換指引 \| 作業指南文件 \|/);
   assert.match(markdown, /## 3\. 功能架構與資訊流/);
   assert.match(markdown, /!\[A0 功能分解圖\]\(\.\/imgs\/a0\.svg\)/);
+  assert.match(markdown, /!\[A2 功能分解圖\]\(\.\/imgs\/a2\.svg\)/);
   assert.match(markdown, /\| A1 \| 漢字標音網頁 \| HTML檔案 \| A2 \| 輸入 \|/);
   assert.match(markdown, /#### A4　製作閩音詩詞MV影片/);
   assert.match(markdown, /\*\*執行階段與時程\*\*　待確認/);
   assert.match(markdown, /- \[ \] O1　確認A4能產出「閩音詩詞MV影片」，並核對交付格式為 \.mp4檔案。/);
-  assert.match(markdown, /- \[ \] A0　未分配 M 機制 · 影片合成器/);
+  assert.match(markdown, /目前的模型檢核未發現介面差異。/);
   assert.doesNotMatch(markdown, /```dot/);
   assert.doesNotMatch(markdown, /## 附錄/);
 
@@ -418,10 +433,12 @@ test("範本二依上傳企劃書範本產生表格、圖檔與檢核清單", ()
   assert.equal(files[0]?.[0], "系統企劃書.md");
   assert.equal(files[1]?.[0], "imgs/a-0.svg");
   assert.equal(files[2]?.[0], "imgs/a0.svg");
+  assert.equal(files[3]?.[0], "imgs/a2.svg");
   assert.match(files[1]?.[1] ?? "", /fill="white"/);
   assert.match(files[1]?.[1] ?? "", /I1  漢字注音工作表 \(Excel檔案\)/);
   assert.match(files[2]?.[1] ?? "", /漢字標音網頁 \(HTML檔案\)/);
   assert.match(files[2]?.[1] ?? "", /class="jump"/);
+  assert.match(files[3]?.[1] ?? "", /製作合成清單/);
 });
 
 test("範本二在空白模型仍可產生企劃書", () => {
@@ -513,26 +530,41 @@ test("工作臺邊界 ICOM 寫成代號加名稱，內部流只寫名稱", () =>
   const model = loadSampleModel();
   const context = renderDiagramSvg(model, "A-0");
   assert.match(context, /I1 漢字注音工作表 \(Excel檔案\)/);
+  assert.match(context, /C1 漢字標音轉換指引 \(作業指南文件\)/);
   assert.match(context, /O1 閩音詩詞MV影片 \(\.mp4檔案\)/);
-  assert.match(context, /M1 操作介面 網頁介面/);
-  assert.match(context, /M2 影片合成器/);
-  assert.match(context, /M3 語音合成器 TTS語音合成器/);
-  assert.match(context, /M4 字幕合成器/);
+  assert.match(context, /M1 操作介面 \(網頁介面\)/);
+  assert.match(context, /M2 影片合成器 \(App\)/);
+  assert.match(context, /M3 語音合成器 \(App\)/);
+  assert.match(context, /M4 字幕合成器 \(App\)/);
+  assert.doesNotMatch(context, /M1 操作介面 網頁介面/);
   assert.doesNotMatch(context, /I: /);
   assert.doesNotMatch(context, /I1:/);
 
   const child = renderDiagramSvg(model, "A0");
   assert.match(child, /I1 漢字注音工作表 \(Excel檔案\)/);
+  assert.match(child, /C1 漢字標音轉換指引 \(作業指南文件\)/);
   assert.match(child, /O1 閩音詩詞MV影片 \(\.mp4檔案\)/);
-  assert.match(child, /M1 操作介面 網頁介面/);
+  assert.match(child, /M1 操作介面 \(網頁介面\)/);
+  assert.match(child, /M3 語音合成器 \(App\)/);
   assert.match(child, /漢字標音網頁 \(HTML檔案\)/);
-  assert.match(child, /閩音詩詞MV \(\.mp4檔案\)/);
+  assert.match(child, /圖形化漢字標音字幕 \(\.png檔案\)/);
   assert.doesNotMatch(child, /I1 漢字標音網頁/);
   assert.doesNotMatch(child, /O1 漢字標音網頁/);
-  assert.doesNotMatch(child, /O1 閩音詩詞MV \(\.mp4檔案\)/);
-  assert.doesNotMatch(child, /O2 /);
+  assert.doesNotMatch(child, /M1 操作介面 網頁介面/);
   assert.match(child, />A1</);
   assert.match(child, />A4</);
+
+  const nested = renderDiagramSvg(model, "A2");
+  assert.match(nested, /I1 漢字標音網頁 \(HTML檔案\)/);
+  assert.match(nested, /C1 漢字標音轉換指引 \(作業指南文件\)/);
+  assert.match(nested, /O1 閩音誦讀語音 \(\.wav檔案\)/);
+  assert.match(nested, /O2 閩音誦讀字幕 \(\.srt檔案\)/);
+  assert.match(nested, /O3 字幕合成清單 \(\.csv檔案\)/);
+  assert.match(nested, /M1 語音合成器 \(App\)/);
+  assert.match(nested, /M2 字幕合成器 \(App\)/);
+  assert.match(nested, /漢字音節【合成清單】/);
+  assert.match(nested, />A21</);
+  assert.match(nested, />A23</);
 
   model.diagrams["A-0"].activities[0]?.controls.push({
     name: "製作規範",
@@ -543,8 +575,8 @@ test("工作臺邊界 ICOM 寫成代號加名稱，內部流只寫名稱", () =>
     type: "文件",
   });
   const controlled = renderDiagramSvg(model, "A0");
-  assert.match(controlled, /C1 製作規範 \(文件\)/);
-  assert.match(renderDiagramSvg(model, "A-0"), /C1 製作規範 \(文件\)/);
+  assert.match(controlled, /C2 製作規範 \(文件\)/);
+  assert.match(renderDiagramSvg(model, "A-0"), /C2 製作規範 \(文件\)/);
 });
 
 test("客戶訂單履行系統範例含 A-0、A0、A2、A21，並補上缺漏控制", () => {
@@ -674,12 +706,6 @@ test("下層邊界 ICOM 只存編號，上層改名後下層跟著更新", () =>
   assert.equal(a4?.mechanisms[0]?.code, "M1");
   assert.equal(model.diagrams.A0.activities[1]?.outputs[0]?.name, "閩音誦讀語音");
   assert.equal(model.diagrams.A0.activities[1]?.outputs[0]?.code, undefined);
-
-  model.diagrams.A0.activities[1]?.mechanisms.push({
-    name: "語音合成器",
-    type: "TTS語音合成器",
-  });
-  model = canonicalizeModel(model);
   assert.equal(model.diagrams.A0.activities[1]?.mechanisms[0]?.code, "M3");
   const before = findActivity(model, "A0")!.activity;
   model = updateActivity(model, "A-0", "A0", (activity) => ({
@@ -696,12 +722,19 @@ test("下層邊界 ICOM 只存編號，上層改名後下層跟著更新", () =>
     resolveItem(model, "A0", "mechanism", model.diagrams.A0.activities[1]!.mechanisms[0]!).name,
     "TTS API",
   );
+  assert.equal(
+    resolveItem(model, "A2", "mechanism", model.diagrams.A2.activities[0]!.mechanisms[0]!).name,
+    "TTS API",
+  );
   const contextSvg = renderDiagramSvg(model, "A-0");
   const svg = renderDiagramSvg(model, "A0");
+  const nestedSvg = renderDiagramSvg(model, "A2");
   assert.match(contextSvg, /M3 TTS API/);
   assert.match(svg, /M3 TTS API/);
-  assert.doesNotMatch(contextSvg, /TTS語音合成器/);
-  assert.doesNotMatch(svg, /TTS語音合成器/);
+  assert.match(nestedSvg, /M1 TTS API/);
+  assert.doesNotMatch(contextSvg, /語音合成器/);
+  assert.doesNotMatch(svg, /語音合成器/);
+  assert.doesNotMatch(nestedSvg, /語音合成器/);
   assert.doesNotMatch(svg, /上下層型別不一致/);
   const issues = analyzeCurrent(model, "A0").issues.map((issue) => issue.msg).join("\n");
   assert.doesNotMatch(issues, /語音合成器/);
@@ -710,8 +743,39 @@ test("下層邊界 ICOM 只存編號，上層改名後下層跟著更新", () =>
 
 test("舊檔下層仍寫名稱時會遷移成 ICOM 編號", () => {
   const model = parseImportedYaml([
-    { name: "a-0.yaml", text: SAMPLE_A_MINUS_0_YAML },
-    { name: "a0.yaml", text: SAMPLE_A0_YAML },
+    {
+      name: "a-0.yaml",
+      text: `name: 閩音詩詞MV産生器
+inputs:
+  - name: 漢字注音工作表
+    type: Excel檔案
+outputs:
+  - name: 閩音詩詞MV影片
+    type: .mp4檔案
+controls: []
+mechanisms:
+  - name: 操作介面
+    type: 網頁介面
+`,
+    },
+    {
+      name: "a0.yaml",
+      text: `diagram: 閩音詩詞MV産生器
+process:
+  - id: 1
+    name: 製作漢字標音網頁
+    inputs:
+      - name: 漢字注音工作表
+        type: Excel檔案
+    outputs:
+      - name: 漢字標音網頁
+        type: HTML檔案
+    controls: []
+    mechanisms:
+      - name: 操作介面
+        type: 網頁介面
+`,
+    },
   ]);
   assert.equal(model.diagrams.A0.activities[0]?.inputs[0]?.code, "I1");
   const dumped = dumpProjectYaml(model);
