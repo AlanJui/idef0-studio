@@ -99,6 +99,24 @@ button:hover, .active { background: #def4ef; color: #006555; }
 .wb-svg svg { box-shadow: 0 3px 13px #14364a14; display: block; width: 100%; height: 100%; }
 .wb-svg [data-activity] { cursor: pointer; }
 .wb-edit input, .wb-edit textarea, .wb-edit select, .wb-modal textarea { width: 100%; margin: 4px 0 8px; }
+.wb-icom-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 4px; align-items: center; margin: 4px 0; }
+.wb-icom-row input, .wb-icom-row select { width: 100%; margin: 0; }
+.wb-icom-row button { padding: 4px 7px; }
+.wb-type-table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; }
+.wb-type-table th, .wb-type-table td { border-bottom: 1px solid #dde5eb; padding: 6px 4px; text-align: left; }
+.wb-type-table input { width: 100%; margin: 0; }
+.wb-context {
+  position: fixed;
+  z-index: 40;
+  min-width: 132px;
+  padding: 6px;
+  background: white;
+  border: 1px solid #ccd8e0;
+  border-radius: 8px;
+  box-shadow: 0 10px 24px #10273933;
+}
+.wb-context button { display: block; width: 100%; text-align: left; margin: 2px 0; }
+.wb-context button:disabled { opacity: 0.45; cursor: default; }
 .wb-edit select { font-size: 12px; }
 .wb-edit textarea, .wb-modal textarea { resize: vertical; min-height: 63px; }
 .wb-tree small, .wb-edit small, .wb-quick-bar small { color: #61798b; }

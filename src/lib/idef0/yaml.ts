@@ -31,6 +31,7 @@ type RawActivity = {
   mechanisms?: RawItem[];
   process?: RawActivity[];
   proposal?: Record<string, unknown>;
+  types?: unknown;
 };
 
 const PLAN_KEYS: (keyof ProposalMeta)[] = [
@@ -57,7 +58,7 @@ function asItems(raw: RawItem[] | undefined): IcomItem[] {
       if (code) return { name: "", type: "", code };
       return {
         name: String(item?.name ?? ""),
-        type: String(item?.type ?? ""),
+        type: item?.type === undefined || item?.type === null ? "" : String(item.type),
       };
     })
   );
@@ -156,8 +157,23 @@ export function normalizeProjectNode(raw: RawActivity, depth = 0): ProjectNode {
   return node;
 }
 
+function asTypes(raw: unknown): NonNullable<ProjectNode["types"]> {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const item = entry as { id?: unknown; name?: unknown };
+    const id = String(item.id ?? "").trim();
+    const name = String(item.name ?? "").trim();
+    if (!id || !name) return [];
+    return [{ id, name }];
+  });
+}
+
 export function parseProjectTree(text: string): ProjectNode {
-  return normalizeProjectNode(parseYamlDocument(text) as RawActivity);
+  const data = parseYamlDocument(text) as RawActivity;
+  const node = normalizeProjectNode(data);
+  node.types = asTypes(data.types);
+  return node;
 }
 
 export function parseAMinus0Yaml(text: string): {
@@ -474,6 +490,12 @@ function serializeProjectNode(node: ReturnType<typeof modelToProject>): Record<s
   payload.outputs = serializeProjectItems(node.outputs);
   payload.controls = serializeProjectItems(node.controls);
   payload.mechanisms = serializeProjectItems(node.mechanisms);
+  if (node.types) {
+    payload.types = node.types.map((entry) => ({
+      id: Number.isInteger(Number(entry.id)) ? Number(entry.id) : entry.id,
+      name: entry.name,
+    }));
+  }
   payload.process = node.process.map((child) => serializeProjectNode(child));
   if (node.proposal && Object.keys(node.proposal).length) {
     payload.proposal = node.proposal;

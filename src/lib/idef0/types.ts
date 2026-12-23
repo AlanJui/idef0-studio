@@ -2,9 +2,15 @@ export type IcomKind = "input" | "control" | "output" | "mechanism";
 
 export type IcomItem = {
   name: string;
+  /** Type-list ID. Empty when the flow has no type. */
   type: string;
   /** Parent ICOM code such as M3. Child diagrams store this instead of name+type. */
   code?: string;
+};
+
+export type FlowType = {
+  id: string;
+  name: string;
 };
 
 export type Activity = {
@@ -41,6 +47,7 @@ export type Idef0Model = {
   description: string;
   note?: string;
   proposal?: ProposalMeta;
+  types?: FlowType[];
   diagrams: Record<string, Diagram>;
 };
 

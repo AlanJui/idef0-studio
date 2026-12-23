@@ -36,6 +36,7 @@ export function cloneModel(model: Idef0Model): Idef0Model {
     description: model.description,
     note: model.note ?? "",
     proposal: model.proposal ? { ...model.proposal } : undefined,
+    types: (model.types ?? []).map((entry) => ({ id: entry.id, name: entry.name })),
     diagrams,
   };
 }
@@ -173,6 +174,7 @@ export function createBlankModel(systemName = "未命名系統"): Idef0Model {
     systemName,
     description: "",
     note: "",
+    types: [],
     diagrams: {
       "A-0": {
         node: "A-0",
@@ -341,6 +343,113 @@ export function removeProcess(
   return next;
 }
 
+function remapInternalOutputCodes(
+  model: Idef0Model,
+  idMap: Map<string, string>,
+) {
+  for (const diagram of Object.values(model.diagrams)) {
+    for (const activity of diagram.activities) {
+      for (const kind of ["inputs", "controls"] as const) {
+        activity[kind] = activity[kind].map((item) => {
+          const code = item.code?.trim() ?? "";
+          const match = code.match(/^(A\d+)\.O(\d+)$/);
+          if (!match) return item;
+          const nextId = idMap.get(match[1]!);
+          if (!nextId || nextId === match[1]) return item;
+          return { ...cloneItem(item), code: `${nextId}.O${match[2]}` };
+        });
+      }
+    }
+  }
+}
+
+function planDescendantIds(
+  model: Idef0Model,
+  oldActivityId: string,
+  newActivityId: string,
+  idMap: Map<string, string>,
+) {
+  idMap.set(oldActivityId, newActivityId);
+  const oldChild = childDiagramNode(oldActivityId);
+  const diagram = model.diagrams[oldChild];
+  if (!diagram) return;
+  const newChild = childDiagramNode(newActivityId);
+  diagram.activities.forEach((child, index) => {
+    planDescendantIds(model, child.id, activityIdFor(newChild, index + 1), idMap);
+  });
+}
+
+function rebuildMovedDiagrams(
+  model: Idef0Model,
+  oldActivityId: string,
+  newActivityId: string,
+  rebuilt: Record<string, Diagram>,
+  staleKeys: Set<string>,
+) {
+  const oldKey = childDiagramNode(oldActivityId);
+  const diagram = model.diagrams[oldKey];
+  if (!diagram) return;
+  staleKeys.add(oldKey);
+  const newKey = childDiagramNode(newActivityId);
+  rebuilt[newKey] = {
+    node: newKey,
+    title: diagram.title,
+    activities: diagram.activities.map((child, index) => {
+      const nextId = activityIdFor(newKey, index + 1);
+      rebuildMovedDiagrams(model, child.id, nextId, rebuilt, staleKeys);
+      return { ...cloneActivity(child), id: nextId, number: index + 1 };
+    }),
+  };
+}
+
+export function moveProcess(
+  model: Idef0Model,
+  node: string,
+  activityId: string,
+  delta: -1 | 1,
+): Idef0Model {
+  const diagram = model.diagrams[node];
+  if (!diagram || node === "A-0") return model;
+  const index = diagram.activities.findIndex((activity) => activity.id === activityId);
+  const target = index + delta;
+  if (index < 0 || target < 0 || target >= diagram.activities.length) return model;
+  const next = cloneModel(model);
+  const activities = [...next.diagrams[node].activities];
+  const [moved] = activities.splice(index, 1);
+  activities.splice(target, 0, moved!);
+  next.diagrams[node] = { ...next.diagrams[node], activities };
+
+  const idMap = new Map<string, string>();
+  activities.forEach((activity, position) => {
+    planDescendantIds(next, activity.id, activityIdFor(node, position + 1), idMap);
+  });
+
+  const rebuilt: Record<string, Diagram> = {};
+  const staleKeys = new Set<string>();
+  activities.forEach((activity, position) => {
+    rebuildMovedDiagrams(
+      next,
+      activity.id,
+      activityIdFor(node, position + 1),
+      rebuilt,
+      staleKeys,
+    );
+  });
+  for (const key of staleKeys) delete next.diagrams[key];
+  Object.assign(next.diagrams, rebuilt);
+
+  next.diagrams[node] = {
+    ...next.diagrams[node],
+    activities: activities.map((activity, position) => ({
+      ...cloneActivity(activity),
+      id: activityIdFor(node, position + 1),
+      number: position + 1,
+    })),
+  };
+  remapInternalOutputCodes(next, idMap);
+  return canonicalizeModel(next);
+}
+
 export function diagramTitle(model: Idef0Model, node: string): string {
   const diagram = model.diagrams[node];
   if (!diagram) return node;
@@ -359,6 +468,7 @@ export type ProjectNode = {
   mechanisms: IcomItem[];
   process: ProjectNode[];
   proposal?: Idef0Model["proposal"];
+  types?: Idef0Model["types"];
 };
 
 function expectedProcessId(diagramNode: string, index: number): string {
@@ -399,6 +509,7 @@ export function modelToProject(model: Idef0Model): ProjectNode {
   if (model.proposal && Object.keys(model.proposal).length > 0) {
     tree.proposal = { ...model.proposal };
   }
+  tree.types = (model.types ?? []).map((entry) => ({ id: entry.id, name: entry.name }));
   return tree;
 }
 
@@ -458,6 +569,7 @@ export function projectToModel(tree: ProjectNode): Idef0Model {
     description: tree.description,
     note: tree.note,
     proposal: tree.proposal ? { ...tree.proposal } : undefined,
+    types: tree.types ? tree.types.map((entry) => ({ ...entry })) : [],
     diagrams,
   });
 }

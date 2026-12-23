@@ -37,7 +37,8 @@ import {
   remapSameLayerOutputCodes,
   resolveItem,
 } from "./icom-ref";
-import { findActivity, updateActivity } from "./model";
+import { findActivity, moveProcess, updateActivity } from "./model";
+import { deleteFlowType, typeName } from "./type-list";
 
 function segmentCrossesBox(start: Point, end: Point, box: LayoutBox): boolean {
   const left = Math.min(start.x, end.x);
@@ -141,6 +142,48 @@ process:
       ),
     /process 的 id 應為 A1，實際為 A2/,
   );
+});
+
+test("專案 YAML 讀寫型態清單與型態編號", () => {
+  const model = loadSampleModel();
+  const html = model.types?.find((entry) => entry.name === ".html 檔案");
+  assert.ok(html);
+  assert.equal(model.diagrams.A0.activities[0]?.outputs[0]?.type, html?.id);
+  assert.equal(
+    typeName(model, resolveItem(model, "A0", "output", model.diagrams.A0.activities[0]!.outputs[0]!).type),
+    ".html 檔案",
+  );
+  assert.match(renderDiagramSvg(model, "A0"), /\.html 檔案/);
+  assert.doesNotMatch(renderDiagramSvg(model, "A0"), /HTML檔案/);
+  const dumped = dumpProjectYaml(model);
+  assert.match(dumped, /(?:^|\n)types:\n/);
+  assert.match(dumped, /name: \.html 檔案/);
+  assert.match(dumped, /type: "?6"?/);
+  const roundtrip = projectToModel(parseProjectTree(dumped));
+  assert.equal(
+    typeName(roundtrip, roundtrip.diagrams.A0.activities[0]?.outputs[0]?.type ?? ""),
+    ".html 檔案",
+  );
+});
+
+test("仍被流程使用的型態不能刪除", () => {
+  const model = loadSampleModel();
+  const html = model.types?.find((entry) => entry.name === ".html 檔案");
+  assert.ok(html);
+  assert.throws(() => deleteFlowType(model, html!.id), /此型態仍被流程使用/);
+});
+
+test("作業前移會重編同層編號並保留連線", () => {
+  const model = loadSampleModel();
+  const moved = moveProcess(model, "A2", "A22", -1);
+  assert.deepEqual(
+    moved.diagrams.A2.activities.map((activity) => activity.id),
+    ["A21", "A22", "A23"],
+  );
+  assert.equal(moved.diagrams.A2.activities[0]?.name, "製作閩語誦讀語音");
+  assert.equal(moved.diagrams.A2.activities[1]?.name, "製作合成清單");
+  assert.equal(moved.diagrams.A2.activities[1]?.outputs[0]?.name, "漢字音節【合成清單】");
+  assert.equal(moved.diagrams.A2.activities[2]?.inputs[0]?.code, "A22.O1");
 });
 
 test("範例模型的輸入輸出邊界一致", () => {
@@ -297,7 +340,7 @@ test("A0 圖把各活動的機制、控制、輸入與輸出畫到該活動", ()
   });
   const mermaid = renderDiagramMermaid(model, "A0");
   assert.match(mermaid, /I0 --> A1/);
-  assert.match(mermaid, /A1 -->\|"漢字標音網頁（HTML檔案）"\| A2/);
+  assert.match(mermaid, /A1 -->\|"漢字標音網頁（\.html 檔案）"\| A2/);
   assert.match(mermaid, /A4 --> O0/);
   assert.match(mermaid, /C1 -\.-> A1/);
   assert.match(mermaid, /M0 -\.-> A2/);
@@ -384,7 +427,7 @@ test("範例模型可產生繁中系統企劃書，且只使用模型既有內�
   assert.match(markdown, /## 3\. 功能分解/);
   assert.match(markdown, /A1 製作漢字標音網頁/);
   assert.match(markdown, /A2 製作閩南話誦讀語音/);
-  assert.match(markdown, /A1 → A2：漢字標音網頁（HTML檔案）/);
+  assert.match(markdown, /A1 → A2：漢字標音網頁（\.html 檔案）/);
   assert.match(markdown, /## 4\. ICOM 摘要/);
   assert.match(markdown, /語音合成器（App）/);
   assert.match(markdown, /漢字標音轉換指引（作業指南文件）/);
@@ -481,7 +524,7 @@ test("範本二依上傳企劃書範本產生表格、圖檔與檢核清單", ()
   assert.match(markdown, /## 3\. 功能架構與資訊流/);
   assert.match(markdown, /!\[A0 功能分解圖\]\(\.\/imgs\/a0\.svg\)/);
   assert.match(markdown, /!\[A2 功能分解圖\]\(\.\/imgs\/a2\.svg\)/);
-  assert.match(markdown, /\| A1 \| 漢字標音網頁 \| HTML檔案 \| A2 \| 輸入 \|/);
+  assert.match(markdown, /\| A1 \| 漢字標音網頁 \| \.html 檔案 \| A2 \| 輸入 \|/);
   assert.match(markdown, /#### A4　製作閩音詩詞MV影片/);
   assert.match(markdown, /\*\*執行階段與時程\*\*　待確認/);
   assert.match(markdown, /- \[ \] O1　確認A4能產出「閩音詩詞MV影片」，並核對交付格式為 \.mp4檔案。/);
@@ -496,7 +539,7 @@ test("範本二依上傳企劃書範本產生表格、圖檔與檢核清單", ()
   assert.equal(files[3]?.[0], "imgs/a2.svg");
   assert.match(files[1]?.[1] ?? "", /fill="white"/);
   assert.match(files[1]?.[1] ?? "", /I1  漢字注音工作表 \(Excel檔案\)/);
-  assert.match(files[2]?.[1] ?? "", /漢字標音網頁 \(HTML檔案\)/);
+  assert.match(files[2]?.[1] ?? "", /漢字標音網頁 \(\.html 檔案\)/);
   assert.match(files[2]?.[1] ?? "", /class="jump"/);
   assert.match(files[3]?.[1] ?? "", /製作合成清單/);
 });
@@ -606,7 +649,7 @@ test("工作臺邊界 ICOM 寫成代號加名稱，同層內部輸出寫成活�
   assert.match(child, /O1 閩音詩詞MV影片 \(\.mp4檔案\)/);
   assert.match(child, /M1 操作介面 \(網頁介面\)/);
   assert.match(child, /M3 語音合成器 \(App\)/);
-  assert.match(child, /A1\.O1 漢字標音網頁 \(HTML檔案\)/);
+  assert.match(child, /A1\.O1 漢字標音網頁 \(\.html 檔案\)/);
   assert.match(child, /A3\.O1 圖形化漢字標音字幕 \(\.png檔案\)/);
   assert.doesNotMatch(child, /I1 漢字標音網頁/);
   assert.doesNotMatch(child, />O1 漢字標音網頁/);
@@ -615,7 +658,7 @@ test("工作臺邊界 ICOM 寫成代號加名稱，同層內部輸出寫成活�
   assert.match(child, />A4</);
 
   const nested = renderDiagramSvg(model, "A2");
-  assert.match(nested, /I1 漢字標音網頁 \(HTML檔案\)/);
+  assert.match(nested, /I1 漢字標音網頁 \(\.html 檔案\)/);
   assert.match(nested, /C1 漢字標音轉換指引 \(作業指南文件\)/);
   assert.match(nested, /O1 閩音誦讀語音 \(\.wav檔案\)/);
   assert.match(nested, /O2 閩音誦讀字幕 \(\.srt檔案\)/);
@@ -785,11 +828,17 @@ test("同層輸出改型態後，以編號連接的輸入跟著更新", () => {
   model = canonicalizeModel(remapSameLayerOutputCodes(model, "A0", "A1", before, after));
   assert.equal(model.diagrams.A0.activities[1]?.inputs[0]?.code, "A1.O1");
   assert.equal(
-    resolveItem(model, "A0", "input", model.diagrams.A0.activities[1]!.inputs[0]!).type,
+    typeName(
+      model,
+      resolveItem(model, "A0", "input", model.diagrams.A0.activities[1]!.inputs[0]!).type,
+    ),
     ".html檔案",
   );
   assert.equal(
-    resolveItem(model, "A0", "input", model.diagrams.A0.activities[2]!.inputs[2]!).type,
+    typeName(
+      model,
+      resolveItem(model, "A0", "input", model.diagrams.A0.activities[2]!.inputs[2]!).type,
+    ),
     ".html檔案",
   );
   const issues = analyzeCurrent(model, "A0").issues.map((issue) => issue.msg).join("\n");

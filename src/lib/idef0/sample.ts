@@ -7,22 +7,43 @@ description: 依據Excel之【漢字注音】工作表，製作：帶有語音�
 note: "- 語音合成器：閩音 App（https://minnan-voice.apps.grok.bot/）使用 TTS API 將漢字成合語音"
 inputs:
   - name: 漢字注音工作表
-    type: Excel檔案
+    type: 1
 outputs:
   - name: 閩音詩詞MV影片
-    type: .mp4檔案
+    type: 2
 controls:
   - name: 漢字標音轉換指引
-    type: 作業指南文件
+    type: 3
 mechanisms:
   - name: 操作介面
-    type: 網頁介面
+    type: 4
   - name: 影片合成器
-    type: App
+    type: 5
   - name: 語音合成器
-    type: App
+    type: 5
   - name: 字幕合成器
-    type: App
+    type: 5
+types:
+  - id: 1
+    name: Excel檔案
+  - id: 2
+    name: .mp4檔案
+  - id: 3
+    name: 作業指南文件
+  - id: 4
+    name: 網頁介面
+  - id: 5
+    name: App
+  - id: 6
+    name: .html 檔案
+  - id: 7
+    name: .wav檔案
+  - id: 8
+    name: .srt檔案
+  - id: 9
+    name: .csv檔案
+  - id: 10
+    name: .png檔案
 process:
   - id: A1
     name: 製作漢字標音網頁
@@ -39,7 +60,7 @@ process:
       - I1
     outputs:
       - name: 漢字標音網頁
-        type: HTML檔案
+        type: 6
     controls:
       - C1
     mechanisms: []
@@ -50,14 +71,14 @@ process:
     note: ""
     inputs:
       - name: 漢字標音網頁
-        type: HTML檔案
+        type: 6
     outputs:
       - name: 閩音誦讀語音
-        type: .wav檔案
+        type: 7
       - name: 閩音誦讀字幕
-        type: .srt檔案
+        type: 8
       - name: 字幕合成清單
-        type: .csv檔案
+        type: 9
     controls:
       - C1
     mechanisms:
@@ -112,14 +133,14 @@ process:
     note: 目前【字幕合成清單 | .csv檔案】用途定位，尚未明確。
     inputs:
       - name: 字幕合成清單
-        type: .csv檔案
+        type: 9
       - name: 閩音誦讀字幕
-        type: .srt檔案
+        type: 8
       - name: 漢字標音網頁
-        type: HTML檔案
+        type: 6
     outputs:
       - name: 圖形化漢字標音字幕
-        type: .png檔案
+        type: 10
     controls:
       - C1
     mechanisms: []
@@ -130,9 +151,9 @@ process:
     note: ""
     inputs:
       - name: 圖形化漢字標音字幕
-        type: .png檔案
+        type: 10
       - name: 閩音誦讀語音
-        type: .wav檔案
+        type: 7
     outputs:
       - O1
     controls: []

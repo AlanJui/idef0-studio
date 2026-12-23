@@ -10,6 +10,7 @@ import {
   parentDiagramNode,
   setItems,
 } from "./model";
+import { resolveTypeNames, seedTypeList } from "./type-list";
 import {
   ICOM_SHORT,
   type Activity,
@@ -172,7 +173,7 @@ export function withResolvedIcom(model: Idef0Model): Idef0Model {
       resolveActivity(model, node, activity),
     );
   }
-  return next;
+  return resolveTypeNames(next);
 }
 
 function resolvedParentItems(
@@ -303,7 +304,7 @@ export function canonicalizeModel(model: Idef0Model): Idef0Model {
       return updated;
     });
   }
-  return next;
+  return seedTypeList(next);
 }
 
 function resolvedNames(

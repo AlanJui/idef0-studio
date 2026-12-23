@@ -23,6 +23,7 @@ import {
   resolveItem,
 } from "@/lib/idef0/icom-ref";
 import {
+  activityIdFor,
   addNamedProcesses,
   attachProcess,
   childDiagramNode,
@@ -30,6 +31,7 @@ import {
   ensureActivityNotes,
   findActivity,
   listDiagramNodes,
+  moveProcess,
   parentDiagramNode,
   removeProcess,
   updateActivity,
@@ -44,13 +46,18 @@ import {
 } from "@/lib/idef0/render-planning-md-v2";
 import {
   icomPickerOptions,
-  insertIcomFlow,
   kindFromField,
-  parseIcomField,
 } from "@/lib/idef0/icom-picker";
 import { layoutDiagram } from "@/lib/idef0/layout";
 import { renderDiagramSvg } from "@/lib/idef0/render-svg";
 import { loadOrderSampleModel, loadSampleModel } from "@/lib/idef0/sample";
+import {
+  addFlowType,
+  deleteFlowType,
+  renameFlowType,
+  typeIdForName,
+  typeList,
+} from "@/lib/idef0/type-list";
 import { interpretViewportWheel } from "@/lib/idef0/viewport-wheel";
 import type {
   Activity,
@@ -88,14 +95,20 @@ const JUMP_FIELDS: Record<string, string> = {
   n: "note",
 };
 
+type IcomDraft = {
+  name: string;
+  type: string;
+  code?: string;
+};
+
 type Draft = {
   name: string;
   description: string;
   note: string;
-  inputs: string;
-  outputs: string;
-  controls: string;
-  mechanisms: string;
+  inputs: IcomDraft[];
+  outputs: IcomDraft[];
+  controls: IcomDraft[];
+  mechanisms: IcomDraft[];
 };
 
 type HistoryEntry = {
@@ -145,19 +158,22 @@ async function svgToPngBlob(svg: string): Promise<Blob> {
   }
 }
 
-function itemsText(
+function itemsDraft(
   items: IcomItem[],
   model?: Idef0Model,
   node?: string,
   kind?: IcomKind,
-): string {
-  return items
-    .map((item) => {
-      const resolved =
-        model && node && kind ? resolveItem(model, node, kind, item) : item;
-      return resolved.name + (resolved.type ? ` | ${resolved.type}` : "");
-    })
-    .join("\n");
+): IcomDraft[] {
+  return items.map((item) => {
+    const resolved =
+      model && node && kind ? resolveItem(model, node, kind, item) : item;
+    const draft: IcomDraft = {
+      name: resolved.name,
+      type: resolved.type,
+    };
+    if (item.code?.trim()) draft.code = item.code.trim();
+    return draft;
+  });
 }
 
 function draftFrom(
@@ -169,11 +185,35 @@ function draftFrom(
     name: activity?.name ?? "",
     description: activity?.description ?? "",
     note: activity?.note ?? "",
-    inputs: itemsText(activity?.inputs ?? [], model, node, "input"),
-    outputs: itemsText(activity?.outputs ?? [], model, node, "output"),
-    controls: itemsText(activity?.controls ?? [], model, node, "control"),
-    mechanisms: itemsText(activity?.mechanisms ?? [], model, node, "mechanism"),
+    inputs: itemsDraft(activity?.inputs ?? [], model, node, "input"),
+    outputs: itemsDraft(activity?.outputs ?? [], model, node, "output"),
+    controls: itemsDraft(activity?.controls ?? [], model, node, "control"),
+    mechanisms: itemsDraft(activity?.mechanisms ?? [], model, node, "mechanism"),
   };
+}
+
+function itemsFromDraft(
+  rows: IcomDraft[],
+  model: Idef0Model,
+  node: string,
+  kind: IcomKind,
+): IcomItem[] {
+  return rows.flatMap((row) => {
+    const name = row.name.trim();
+    const type = row.type.trim();
+    if (row.code) {
+      const resolved = resolveItem(model, node, kind, {
+        name: "",
+        type: "",
+        code: row.code,
+      });
+      if (!name || name === resolved.name.trim()) {
+        return [{ name: "", type: "", code: row.code }];
+      }
+    }
+    if (!name) return [];
+    return [{ name, type }];
+  });
 }
 
 function activityLabel(node: string, activity: Activity | null): string {
@@ -199,8 +239,15 @@ export function Idef0Studio() {
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [modal, setModal] = useState<
-    null | "source" | "help" | "matrix" | "folder" | "proposal" | "new" | "export"
+    null | "source" | "help" | "matrix" | "folder" | "proposal" | "new" | "export" | "types"
   >(null);
+  const [typeNameDraft, setTypeNameDraft] = useState("");
+  const [typeEdits, setTypeEdits] = useState<Record<string, string>>({});
+  const [contextMenu, setContextMenu] = useState<{
+    x: number;
+    y: number;
+    activityId: string;
+  } | null>(null);
   const [newName, setNewName] = useState("");
   const [importOpen, setImportOpen] = useState(false);
   const [sourceText, setSourceText] = useState("");
@@ -338,6 +385,20 @@ export function Idef0Studio() {
     if (modal && !dialog.open) dialog.showModal();
     if (!modal && dialog.open) dialog.close();
   }, [modal]);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const close = () => setContextMenu(null);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [contextMenu]);
 
   const applyView = useCallback(
     (
@@ -524,26 +585,10 @@ export function Idef0Studio() {
         name,
         description: draft.description,
         note: draft.note,
-        inputs: parseIcomField(
-          draft.inputs,
-          "input",
-          icomPickerOptions(current, diagram.node, "input", selected.id),
-        ),
-        outputs: parseIcomField(
-          draft.outputs,
-          "output",
-          icomPickerOptions(current, diagram.node, "output", selected.id),
-        ),
-        controls: parseIcomField(
-          draft.controls,
-          "control",
-          icomPickerOptions(current, diagram.node, "control", selected.id),
-        ),
-        mechanisms: parseIcomField(
-          draft.mechanisms,
-          "mechanism",
-          icomPickerOptions(current, diagram.node, "mechanism", selected.id),
-        ),
+        inputs: itemsFromDraft(draft.inputs, current, diagram.node, "input"),
+        outputs: itemsFromDraft(draft.outputs, current, diagram.node, "output"),
+        controls: itemsFromDraft(draft.controls, current, diagram.node, "control"),
+        mechanisms: itemsFromDraft(draft.mechanisms, current, diagram.node, "mechanism"),
       }));
       const after = findActivity(next, selected.id)?.activity;
       if (before && after) {
@@ -564,11 +609,13 @@ export function Idef0Studio() {
     (id: string) => {
       if (modal) return;
       const field = document.getElementById(id) as
-        HTMLTextAreaElement | HTMLInputElement | null;
+        HTMLTextAreaElement | HTMLInputElement | HTMLElement | null;
       if (!field) return;
       field.focus({ preventScroll: true });
-      const length = field.value.length;
-      field.setSelectionRange(length, length);
+      if ("value" in field && "setSelectionRange" in field) {
+        const length = field.value.length;
+        field.setSelectionRange(length, length);
+      }
       field.scrollIntoView({ block: "nearest", inline: "nearest" });
       setFocusField(id);
     },
@@ -633,9 +680,9 @@ export function Idef0Studio() {
     }
   }
 
-  function promptNames(split: boolean) {
-    if (!selected) return;
-    const targetNode = split ? childDiagramNode(selected.id) : diagram.node;
+  function promptNames(split: boolean, activity = selected) {
+    if (!activity) return;
+    const targetNode = split ? childDiagramNode(activity.id) : diagram.node;
     const existing = model.diagrams[targetNode]?.activities.length ?? 0;
     if (existing >= 7) return;
     const names = prompt(
@@ -656,7 +703,7 @@ export function Idef0Studio() {
         (current) =>
           attachProcess(
             current,
-            selected.id,
+            activity.id,
             list.map((name) => ({
               name,
               description: "",
@@ -681,10 +728,10 @@ export function Idef0Studio() {
     );
   }
 
-  function deleteSelected() {
-    if (!selected || diagram.node === "A-0") return;
+  function deleteSelected(activity = selected) {
+    if (!activity || diagram.node === "A-0") return;
     if (!confirm("刪除此功能及全部子層，後續編號會遞補。")) return;
-    const next = removeProcess(model, diagram.node, selected.id);
+    const next = removeProcess(model, diagram.node, activity.id);
     const remain = next.diagrams[diagram.node]?.activities ?? [];
     if (!remain.length) {
       const parent = parentDiagramNode(diagram.node) ?? "A-0";
@@ -692,6 +739,16 @@ export function Idef0Studio() {
       return;
     }
     commit(() => next, diagram.node, remain[0]?.id ?? null);
+  }
+
+  function moveSelected(delta: -1 | 1, activity = selected) {
+    if (!activity || diagram.node === "A-0") return;
+    const index = diagram.activities.findIndex((item) => item.id === activity.id);
+    const target = index + delta;
+    if (index < 0 || target < 0 || target >= diagram.activities.length) return;
+    const nextId = activityIdFor(diagram.node, target + 1);
+    commit((current) => moveProcess(current, diagram.node, activity.id, delta), diagram.node, nextId);
+    setContextMenu(null);
   }
 
   async function exportCurrent() {
@@ -1069,6 +1126,19 @@ export function Idef0Studio() {
           type="button"
           onClick={() => {
             if (!guardDirty()) return;
+            setTypeNameDraft("");
+            setTypeEdits(
+              Object.fromEntries(typeList(model).map((entry) => [entry.id, entry.name])),
+            );
+            setModal("types");
+          }}
+        >
+          型態清單
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (!guardDirty()) return;
             setSourceText(dumpProjectYaml(model));
             setModal("source");
           }}
@@ -1231,6 +1301,25 @@ export function Idef0Studio() {
               dragRef.current = null;
               setPanning(false);
             }}
+            onContextMenu={(event) => {
+              const id =
+                (
+                  document.elementFromPoint(
+                    event.clientX,
+                    event.clientY,
+                  ) as HTMLElement | null
+                )
+                  ?.closest("[data-activity]")
+                  ?.getAttribute("data-activity") ?? null;
+              if (!id) {
+                setContextMenu(null);
+                return;
+              }
+              event.preventDefault();
+              if (!guardDirty()) return;
+              setSelectedId(id);
+              setContextMenu({ x: event.clientX, y: event.clientY, activityId: id });
+            }}
             onClick={(event) => {
               if (skipClickRef.current) {
                 skipClickRef.current = false;
@@ -1357,7 +1446,7 @@ export function Idef0Studio() {
         <article className="wb-edit">
           {selected ? (
             <>
-              <b>{activityLabel(diagram.node, selected)}　功能定義</b>
+              <b>{activityLabel(diagram.node, selected)}　作業定義</b>
               <h3>功能名稱</h3>
               <input
                 id="name"
@@ -1386,7 +1475,7 @@ export function Idef0Studio() {
               />
               <hr />
               <small>
-                每行一項，格式為 名稱 | 型別。也可從選單插入本圖與上層的編號流程，插入後仍可改文字。
+                每列一項。型態從清單選擇。也可從選單插入本圖與上層的編號流程。
                 <br />
                 同名輸出自動接到輸入或控制
               </small>
@@ -1399,29 +1488,87 @@ export function Idef0Studio() {
                 ] as [keyof Draft, string, string][]
               ).map(([field, label, color]) => {
                 const kind = kindFromField(field);
+                const rows = (draft[field] as IcomDraft[]) ?? [];
                 const options = kind
                   ? icomPickerOptions(model, diagram.node, kind, selected?.id)
                   : [];
                 const groups = [...new Set(options.map((option) => option.diagram))];
+                const types = typeList(model);
                 return (
-                <div key={field}>
+                <div key={field} id={String(field)} tabIndex={-1}>
                   <h3 style={{ color }}>
-                    <label htmlFor={field}>{label}</label>
+                    <label htmlFor={`${field}-name-0`}>{label}</label>
                   </h3>
-                  <textarea
-                    id={field}
-                    rows={2}
-                    value={draft[field]}
-                    onFocus={() => setFocusField(field)}
-                    onChange={(event) => {
+                  {rows.map((row, index) => (
+                    <div className="wb-icom-row" key={`${field}-${index}`}>
+                      <input
+                        id={`${field}-name-${index}`}
+                        value={row.name}
+                        onFocus={() => setFocusField(String(field))}
+                        onChange={(event) => {
+                          const name = event.target.value;
+                          setDraft((current) => ({
+                            ...current,
+                            [field]: (current[field] as IcomDraft[]).map((item, itemIndex) =>
+                              itemIndex === index ? { ...item, name, code: undefined } : item,
+                            ),
+                          }));
+                          setDirty(true);
+                          setStatus("修改尚未套用");
+                        }}
+                      />
+                      <select
+                        aria-label={`${label}型態`}
+                        value={row.type}
+                        disabled={Boolean(row.code)}
+                        onFocus={() => setFocusField(String(field))}
+                        onChange={(event) => {
+                          const type = event.target.value;
+                          setDraft((current) => ({
+                            ...current,
+                            [field]: (current[field] as IcomDraft[]).map((item, itemIndex) =>
+                              itemIndex === index ? { ...item, type } : item,
+                            ),
+                          }));
+                          setDirty(true);
+                          setStatus("修改尚未套用");
+                        }}
+                      >
+                        <option value=""></option>
+                        {types.map((entry) => (
+                          <option key={entry.id} value={entry.id}>
+                            {entry.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDraft((current) => ({
+                            ...current,
+                            [field]: (current[field] as IcomDraft[]).filter((_, itemIndex) => itemIndex !== index),
+                          }));
+                          setDirty(true);
+                          setStatus("修改尚未套用");
+                        }}
+                      >
+                        刪
+                      </button>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => {
                       setDraft((current) => ({
                         ...current,
-                        [field]: event.target.value,
+                        [field]: [...(current[field] as IcomDraft[]), { name: "", type: "" }],
                       }));
                       setDirty(true);
                       setStatus("修改尚未套用");
                     }}
-                  />
+                  >
+                    ＋
+                  </button>
                   {kind ? (
                     <select
                       aria-label={`插入${label}`}
@@ -1432,15 +1579,18 @@ export function Idef0Studio() {
                             `${option.diagram}:${option.code}` === event.target.value,
                         );
                         if (!picked) return;
-                        setDraft((current) => ({
-                          ...current,
-                          [field]: insertIcomFlow(
-                            String(current[field] ?? ""),
-                            kind,
-                            picked,
-                            options,
-                          ),
-                        }));
+                        const nextRow: IcomDraft = {
+                          name: picked.item.name,
+                          type: typeIdForName(model, picked.item.type),
+                        };
+                        if (diagram.node !== "A-0") nextRow.code = picked.code;
+                        setDraft((current) => {
+                          const currentRows = current[field] as IcomDraft[];
+                          if (currentRows.some((item) => item.code === nextRow.code && nextRow.code)) {
+                            return current;
+                          }
+                          return { ...current, [field]: [...currentRows, nextRow] };
+                        });
                         setDirty(true);
                         setStatus("修改尚未套用");
                       }}
@@ -1494,7 +1644,7 @@ export function Idef0Studio() {
                   else promptNames(true);
                 }}
               >
-                {hasChild ? "進入子圖" : "分解功能"}
+                {hasChild ? "進入子圖" : "分解作業"}
               </button>
               {diagram.node !== "A-0" ? (
                 <>
@@ -1506,7 +1656,7 @@ export function Idef0Studio() {
                       deleteSelected();
                     }}
                   >
-                    刪除功能
+                    刪除作業
                   </button>
                 </>
               ) : null}
@@ -1564,6 +1714,92 @@ export function Idef0Studio() {
               <pre>{layerInterfaceMarkdown(model, diagram.node)}</pre>
             </>
           ) : null}
+          {modal === "types" ? (
+            <>
+              <h2>型態清單</h2>
+              <table className="wb-type-table">
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>型態名稱</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {typeList(model).map((entry) => (
+                    <tr key={entry.id}>
+                      <td>{entry.id}</td>
+                      <td>
+                        <input
+                          value={typeEdits[entry.id] ?? entry.name}
+                          onChange={(event) =>
+                            setTypeEdits((current) => ({
+                              ...current,
+                              [entry.id]: event.target.value,
+                            }))
+                          }
+                        />
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            try {
+                              commit((current) =>
+                                renameFlowType(
+                                  current,
+                                  entry.id,
+                                  typeEdits[entry.id] ?? entry.name,
+                                ),
+                              );
+                            } catch (err) {
+                              alert(err instanceof Error ? err.message : "無法更新型態");
+                            }
+                          }}
+                        >
+                          更新
+                        </button>{" "}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            try {
+                              commit((current) => deleteFlowType(current, entry.id));
+                            } catch (err) {
+                              alert(err instanceof Error ? err.message : "無法刪除型態");
+                            }
+                          }}
+                        >
+                          刪除
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <label>
+                新型態名稱
+                <input
+                  value={typeNameDraft}
+                  onChange={(event) => setTypeNameDraft(event.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className="go"
+                onClick={() => {
+                  try {
+                    commit((current) => addFlowType(current, typeNameDraft));
+                    setTypeNameDraft("");
+                    setTypeEdits((current) => current);
+                  } catch (err) {
+                    alert(err instanceof Error ? err.message : "無法新增型態");
+                  }
+                }}
+              >
+                新增
+              </button>
+            </>
+          ) : null}
           {modal === "help" ? (
             <>
               <h2>從黑箱到單元程式</h2>
@@ -1576,11 +1812,10 @@ export function Idef0Studio() {
                 </li>
                 <li>
                   按「新建」，設定系統名稱與工作目錄，再在 A-0
-                  定義全系統。右欄每行填一個介面，例如「漢字注音工作表 |
-                  Excel檔案」。編輯後先按「套用修改」再切換。
+                  定義全系統。右欄每列填一個介面名稱，型態從清單選擇。編輯後先按「套用修改」再切換。
                 </li>
                 <li>
-                  按「分解功能」，用全形逗號分隔 2 至 7
+                  按「分解作業」，用全形逗號分隔 2 至 7
                   個功能名稱。點方塊選取，從下方檢核列分配上層介面。可再向下分解。
                 </li>
                 <li>
@@ -1853,6 +2088,83 @@ export function Idef0Studio() {
             </>
           ) : null}
         </dialog>
+      ) : null}
+      {contextMenu ? (
+        <div
+          className="wb-context"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          role="menu"
+          onClick={(event) => event.stopPropagation()}
+        >
+          {(() => {
+            const activity =
+              diagram.activities.find((item) => item.id === contextMenu.activityId) ??
+              null;
+            const index = diagram.activities.findIndex(
+              (item) => item.id === contextMenu.activityId,
+            );
+            const activityHasChild = Boolean(
+              activity && model.diagrams[childDiagramNode(activity.id)],
+            );
+            const canDecompose = Boolean(activity && !activityHasChild);
+            const canDelete = diagram.node !== "A-0";
+            const canMoveEarlier = diagram.node !== "A-0" && index > 0;
+            const canMoveLater =
+              diagram.node !== "A-0" &&
+              index >= 0 &&
+              index < diagram.activities.length - 1;
+            return (
+              <>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!canDecompose}
+                  onClick={() => {
+                    if (!activity || !canDecompose) return;
+                    setContextMenu(null);
+                    promptNames(true, activity);
+                  }}
+                >
+                  分解作業
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!canDelete}
+                  onClick={() => {
+                    if (!activity || !canDelete) return;
+                    setContextMenu(null);
+                    deleteSelected(activity);
+                  }}
+                >
+                  刪除作業
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!canMoveEarlier}
+                  onClick={() => {
+                    if (!activity || !canMoveEarlier) return;
+                    moveSelected(-1, activity);
+                  }}
+                >
+                  作業前移
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!canMoveLater}
+                  onClick={() => {
+                    if (!activity || !canMoveLater) return;
+                    moveSelected(1, activity);
+                  }}
+                >
+                  作業後移
+                </button>
+              </>
+            );
+          })()}
+        </div>
       ) : null}
     </div>
   );
