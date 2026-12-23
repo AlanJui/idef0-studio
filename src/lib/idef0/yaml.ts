@@ -146,6 +146,9 @@ export function normalizeProjectNode(raw: RawActivity, depth = 0): ProjectNode {
     mechanisms: asItems(raw.mechanisms),
     process,
   };
+  if (raw.id !== undefined && raw.id !== null && String(raw.id).trim()) {
+    node.id = String(raw.id).trim();
+  }
   if (depth === 0) {
     const proposal = asProposal(raw.proposal);
     if (proposal) node.proposal = proposal;
@@ -462,16 +465,16 @@ function serializeProjectItems(items: IcomItem[]): unknown[] {
 }
 
 function serializeProjectNode(node: ReturnType<typeof modelToProject>): Record<string, unknown> {
-  const payload: Record<string, unknown> = {
-    name: node.name,
-    description: node.description,
-    note: node.note,
-    inputs: serializeProjectItems(node.inputs),
-    outputs: serializeProjectItems(node.outputs),
-    controls: serializeProjectItems(node.controls),
-    mechanisms: serializeProjectItems(node.mechanisms),
-    process: node.process.map((child) => serializeProjectNode(child)),
-  };
+  const payload: Record<string, unknown> = {};
+  if (node.id) payload.id = node.id;
+  payload.name = node.name;
+  payload.description = node.description;
+  payload.note = node.note;
+  payload.inputs = serializeProjectItems(node.inputs);
+  payload.outputs = serializeProjectItems(node.outputs);
+  payload.controls = serializeProjectItems(node.controls);
+  payload.mechanisms = serializeProjectItems(node.mechanisms);
+  payload.process = node.process.map((child) => serializeProjectNode(child));
   if (node.proposal && Object.keys(node.proposal).length) {
     payload.proposal = node.proposal;
   }

@@ -349,6 +349,7 @@ export function diagramTitle(model: Idef0Model, node: string): string {
 }
 
 export type ProjectNode = {
+  id?: string;
   name: string;
   description: string;
   note: string;
@@ -360,10 +361,22 @@ export type ProjectNode = {
   proposal?: Idef0Model["proposal"];
 };
 
+function expectedProcessId(diagramNode: string, index: number): string {
+  return activityIdFor(diagramNode, index + 1);
+}
+
+function assertProcessId(child: ProjectNode, expected: string) {
+  const given = child.id?.trim();
+  if (!given) return;
+  if (given !== expected) {
+    throw new Error(`process 的 id 應為 ${expected}，實際為 ${given}`);
+  }
+}
+
 function activityToNode(model: Idef0Model, activity: Activity): ProjectNode {
   const childNode = childDiagramNode(activity.id);
   const children = model.diagrams[childNode]?.activities ?? [];
-  return {
+  const node: ProjectNode = {
     name: activity.name,
     description: activity.description,
     note: activity.note ?? "",
@@ -373,6 +386,8 @@ function activityToNode(model: Idef0Model, activity: Activity): ProjectNode {
     mechanisms: activity.mechanisms.map(cloneItem),
     process: children.map((child) => activityToNode(model, child)),
   };
+  if (activity.id !== "A0") node.id = activity.id;
+  return node;
 }
 
 export function modelToProject(model: Idef0Model): ProjectNode {
@@ -399,7 +414,8 @@ function fillDiagrams(
     title: node.name,
     activities: node.process.map((child, index) => {
       const number = index + 1;
-      const id = activityIdFor(diagramNode, number);
+      const id = expectedProcessId(diagramNode, index);
+      assertProcessId(child, id);
       const activity: Activity = {
         id,
         number,
@@ -468,7 +484,8 @@ export function attachProcess(
     title: host.activity.name || diagramNode,
     activities: children.map((child, index) => {
       const number = index + 1;
-      const id = activityIdFor(diagramNode, number);
+      const id = expectedProcessId(diagramNode, index);
+      assertProcessId(child, id);
       return {
         id,
         number,

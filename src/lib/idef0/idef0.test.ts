@@ -86,6 +86,61 @@ test("可解析使用者提供的 MV 産生器 YAML", () => {
   );
   assert.equal(model.diagrams.A0.activities[1]?.outputs[0]?.name, "閩音誦讀語音");
   assert.equal(model.diagrams.A0.activities[1]?.outputs[0]?.code, undefined);
+  assert.deepEqual(
+    model.diagrams.A0.activities.map((activity) => activity.id),
+    ["A1", "A2", "A3", "A4"],
+  );
+  assert.deepEqual(
+    model.diagrams.A2.activities.map((activity) => activity.id),
+    ["A21", "A22", "A23"],
+  );
+});
+
+test("專案 YAML 匯出會寫入 process id", () => {
+  const dumped = dumpProjectYaml(loadSampleModel());
+  for (const id of ["A1", "A2", "A3", "A4", "A21", "A22", "A23"]) {
+    assert.match(dumped, new RegExp(`(?:^|\\n)\\s*- id: ${id}\\s*(?:\\n|$)`));
+  }
+  const roundtrip = projectToModel(parseProjectTree(dumped));
+  assert.deepEqual(
+    roundtrip.diagrams.A0.activities.map((activity) => activity.id),
+    ["A1", "A2", "A3", "A4"],
+  );
+  assert.deepEqual(
+    roundtrip.diagrams.A2.activities.map((activity) => activity.id),
+    ["A21", "A22", "A23"],
+  );
+});
+
+test("沒有 id 的舊專案 YAML 仍依圖面順序編號", () => {
+  const model = projectToModel(
+    parseProjectTree(`name: 舊專案
+process:
+  - name: 第一個
+    process:
+      - name: 下一層
+  - name: 第二個
+`),
+  );
+  assert.deepEqual(
+    model.diagrams.A0.activities.map((activity) => activity.id),
+    ["A1", "A2"],
+  );
+  assert.equal(model.diagrams.A1.activities[0]?.id, "A11");
+});
+
+test("process id 與圖面位置不符時會報錯", () => {
+  assert.throws(
+    () =>
+      projectToModel(
+        parseProjectTree(`name: 錯號
+process:
+  - id: A2
+    name: 第一個
+`),
+      ),
+    /process 的 id 應為 A1，實際為 A2/,
+  );
 });
 
 test("範例模型的輸入輸出邊界一致", () => {

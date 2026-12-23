@@ -20,7 +20,8 @@ mechanisms:
   - name: 字幕合成器
     type: App
 process:
-  - name: 製作漢字標音網頁
+  - id: A1
+    name: 製作漢字標音網頁
     description: 依據Excel之【漢字注音】工作表，製作漢字標音網頁。
     note: |-
       Piau-Im 專案：
@@ -39,7 +40,8 @@ process:
       - C1
     mechanisms: []
     process: []
-  - name: 製作閩南話誦讀語音
+  - id: A2
+    name: 製作閩南話誦讀語音
     description: 依據【漢字標音網頁】檔案，產出閩南話誦讀語音檔案。
     note: ""
     inputs:
@@ -58,7 +60,8 @@ process:
       - M3
       - M4
     process:
-      - name: 製作合成清單
+      - id: A21
+        name: 製作合成清單
         description: ""
         note: "App: 閩音（https://minnan-voice.apps.grok.bot/）"
         inputs:
@@ -71,7 +74,8 @@ process:
         mechanisms:
           - M1
         process: []
-      - name: 製作閩語誦讀語音
+      - id: A22
+        name: 製作閩語誦讀語音
         description: ""
         note: "App: 閩音（https://minnan-voice.apps.grok.bot/）"
         inputs:
@@ -84,7 +88,8 @@ process:
         mechanisms:
           - M1
         process: []
-      - name: 製作漢字標音字幕
+      - id: A23
+        name: 製作漢字標音字幕
         description: ""
         note: ""
         inputs:
@@ -97,7 +102,8 @@ process:
         mechanisms:
           - M2
         process: []
-  - name: 製作圖形化漢字標音字幕
+  - id: A3
+    name: 製作圖形化漢字標音字幕
     description: 依據【漢字標音網頁】檔案，產出閩音詩詞MV檔案。
     note: 目前【字幕合成清單 | .csv檔案】用途定位，尚未明確。
     inputs:
@@ -114,7 +120,8 @@ process:
       - C1
     mechanisms: []
     process: []
-  - name: 製作閩音詩詞MV影片
+  - id: A4
+    name: 製作閩音詩詞MV影片
     description: 依據【閩音誦讀語音】與【閩音詩詞MV】檔案，產出閩音詩詞MV影片。
     note: ""
     inputs:
