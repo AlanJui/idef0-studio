@@ -20,9 +20,33 @@ import {
 
 const ICOM_KINDS: IcomKind[] = ["input", "control", "output", "mechanism"];
 const CODE_RE = /^([ICOM])(\d+)$/;
+const INTERNAL_OUTPUT_RE = /^(A\d+)\.O(\d+)$/;
 
 export function isIcomCode(value: string): boolean {
   return CODE_RE.test(value.trim());
+}
+
+export function isInternalOutputCode(value: string): boolean {
+  return INTERNAL_OUTPUT_RE.test(value.trim());
+}
+
+export function isFlowCode(value: string): boolean {
+  const text = value.trim();
+  return isIcomCode(text) || isInternalOutputCode(text);
+}
+
+export function parseInternalOutputCode(
+  code: string,
+): { activityId: string; index: number } | null {
+  const match = code.trim().match(INTERNAL_OUTPUT_RE);
+  if (!match) return null;
+  const index = Number(match[2]) - 1;
+  if (!Number.isInteger(index) || index < 0) return null;
+  return { activityId: match[1], index };
+}
+
+export function internalOutputCode(activityId: string, index: number): string {
+  return `${activityId}.O${index + 1}`;
 }
 
 export function icomCodeAt(kind: IcomKind, index: number): string {
@@ -65,6 +89,39 @@ function namedItem(item: IcomItem): IcomItem {
   return { name: item.name.trim(), type: item.type.trim() };
 }
 
+function resolveInternalOutput(
+  model: Idef0Model,
+  diagramNode: string,
+  code: string,
+): IcomItem {
+  const parsed = parseInternalOutputCode(code);
+  if (!parsed) return { name: code, type: "" };
+  const producer = model.diagrams[diagramNode]?.activities.find(
+    (activity) => activity.id === parsed.activityId,
+  );
+  const output = producer?.outputs[parsed.index];
+  if (!output) return { name: code, type: "" };
+  return resolveItem(model, diagramNode, "output", output);
+}
+
+function internalCodeForName(
+  model: Idef0Model,
+  node: string,
+  name: string,
+  exceptActivityId?: string,
+): string | null {
+  const diagram = model.diagrams[node];
+  if (!diagram || !name) return null;
+  for (const activity of diagram.activities) {
+    if (activity.id === exceptActivityId) continue;
+    for (let index = 0; index < activity.outputs.length; index += 1) {
+      const resolved = resolveItem(model, node, "output", activity.outputs[index]!);
+      if (resolved.name.trim() === name) return internalOutputCode(activity.id, index);
+    }
+  }
+  return null;
+}
+
 /** Resolve a child connection to the parent flow's current name and type. */
 export function resolveItem(
   model: Idef0Model,
@@ -74,6 +131,10 @@ export function resolveItem(
 ): IcomItem {
   const code = itemCode(item);
   if (!code || diagramNode === "A-0") return namedItem(item);
+  if (isInternalOutputCode(code)) {
+    if (kind !== "input" && kind !== "control") return namedItem(item);
+    return resolveInternalOutput(model, diagramNode, code);
+  }
   const parsed = parseIcomCode(code);
   if (!parsed || parsed.kind !== kind) return namedItem(item);
   const parent = parentActivity(model, diagramNode);
@@ -147,6 +208,15 @@ function canonicalizeItem(
     if (parsed?.kind === kind && parentItems[parsed.index]) {
       return codedItem(kind, parsed.index);
     }
+    if (
+      (kind === "input" || kind === "control") &&
+      isInternalOutputCode(code)
+    ) {
+      const resolved = resolveInternalOutput(model, node, code);
+      if (resolved.name && resolved.name !== code) {
+        return { name: "", type: "", code };
+      }
+    }
   }
   const resolved = resolveItem(model, node, kind, item);
   const parentResolved = resolvedParentItems(model, node, kind);
@@ -155,11 +225,60 @@ function canonicalizeItem(
       (parent) => parent.name.trim() === resolved.name.trim(),
     );
     if (index >= 0) return codedItem(kind, index);
+    if (kind === "input" || kind === "control") {
+      const internal = internalCodeForName(model, node, resolved.name.trim());
+      if (internal) return { name: "", type: "", code: internal };
+    }
   }
   return namedItem(item.code ? resolved : item);
 }
 
-/** Store child boundary connections as ICOM codes; keep internal flows as names. */
+/** Keep same-layer consumers pointing at the same producer output after an edit. */
+export function remapSameLayerOutputCodes(
+  model: Idef0Model,
+  diagramNode: string,
+  activityId: string,
+  before: Activity,
+  after: Activity,
+): Idef0Model {
+  if (diagramNode === "A-0") return model;
+  const diagram = model.diagrams[diagramNode];
+  if (!diagram) return model;
+  const next = cloneModel(model);
+  const child = next.diagrams[diagramNode];
+  if (!child) return next;
+  const beforeNames = before.outputs.map((item) =>
+    resolveItem(model, diagramNode, "output", item).name.trim(),
+  );
+  const afterNames = after.outputs.map((item) =>
+    resolveItem(next, diagramNode, "output", item).name.trim(),
+  );
+
+  child.activities = child.activities.map((activity) => {
+    if (activity.id === activityId) return activity;
+    const updated = cloneActivity(activity);
+    for (const kind of ["input", "control"] as IcomKind[]) {
+      const remapped = itemsOf(updated, kind).flatMap((item) => {
+        const code = itemCode(item);
+        const parsed = parseInternalOutputCode(code);
+        if (!parsed || parsed.activityId !== activityId) return [cloneItem(item)];
+        const oldName = beforeNames[parsed.index];
+        if (!oldName) return [];
+        let nextIndex = afterNames.findIndex((name) => name === oldName);
+        if (nextIndex < 0 && parsed.index < afterNames.length) {
+          nextIndex = parsed.index;
+        }
+        if (nextIndex < 0) return [];
+        return [{ name: "", type: "", code: internalOutputCode(activityId, nextIndex) }];
+      });
+      Object.assign(updated, setItems(updated, kind, remapped));
+    }
+    return updated;
+  });
+  return next;
+}
+
+/** Store boundary connections as parent codes and same-layer feeds as output codes. */
 export function canonicalizeModel(model: Idef0Model): Idef0Model {
   const next = cloneModel(model);
   const context = contextActivity(next);

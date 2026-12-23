@@ -9,7 +9,7 @@ import {
   projectToModel,
   type ProjectNode,
 } from "./model";
-import { canonicalizeModel, isIcomCode } from "./icom-ref";
+import { canonicalizeModel, isFlowCode } from "./icom-ref";
 import type {
   Activity,
   Diagram,
@@ -50,7 +50,7 @@ function asItems(raw: RawItem[] | undefined): IcomItem[] {
     raw.map((item) => {
       if (typeof item === "string") {
         const text = item.trim();
-        if (isIcomCode(text)) return { name: "", type: "", code: text };
+        if (isFlowCode(text)) return { name: "", type: "", code: text };
         return { name: text, type: "" };
       }
       const code = String(item?.code ?? "").trim();

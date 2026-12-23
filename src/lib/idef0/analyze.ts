@@ -7,7 +7,8 @@ import {
   parentDiagramNode,
 } from "./model";
 import { canonicalizeModel, withResolvedIcom } from "./icom-ref";
-import type { Activity, IcomItem, IcomKind, Idef0Model } from "./types";
+import { workbenchItemName } from "./icom-label";
+import { ICOM_SHORT, type Activity, type IcomItem, type IcomKind, type Idef0Model } from "./types";
 
 export const ICOM_KEYS: IcomKind[] = ["input", "control", "output", "mechanism"];
 export const ICOM_AUDIT_LABEL: Record<IcomKind, string> = {
@@ -101,9 +102,15 @@ export function analyzeDiagram(
   if (!black) {
     if (nodes.length < 2) warn("分解圖建議配置 2–7 個功能");
     ICOM_KEYS.forEach((kind, t) => {
-      itemsOf(parent, kind).forEach((v) => {
+      itemsOf(parent, kind).forEach((v, index) => {
         if (!ext[t].some((item) => same(v, item))) {
-          warn(`未分配 ${ICOM_AUDIT_LABEL[kind]} · ${v.name}`, kind, v, "child");
+          const noun = ICOM_AUDIT_LABEL[kind].replace(/^[ICOM]\s+/, "");
+          warn(
+            `未分配 ${ICOM_SHORT[kind]}${index + 1} ${noun} · ${workbenchItemName(v, kind)}`,
+            kind,
+            v,
+            "child",
+          );
         }
       });
       ext[t].forEach((v) => {

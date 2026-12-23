@@ -368,7 +368,11 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
   const internalLabelWidth = Math.max(
     0,
     ...activities.flatMap((activity) =>
-      activity.outputs.map((item) => labelPixelWidth(workbenchItemName(item, "output"))),
+      activity.outputs.map((item, index) =>
+        labelPixelWidth(
+          `${activity.id}.O${index + 1} ${workbenchItemName(item, "output")}`,
+        ),
+      ),
     ),
   );
   const boundaryInputWidth = Math.max(
@@ -547,6 +551,7 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
         0,
         activity.outputs.findIndex((item) => itemKey(item) === key)
       );
+      const internalCode = `${activity.id}.O${siblingIndex + 1}`;
       const channelX =
         producerBox.x + producerBox.w + Math.max(18, sideOverflow + 16) + siblingIndex * 14;
       arrows.push({
@@ -561,7 +566,7 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
       labels.push({
         id: `int-label-${activity.id}-${key}`,
         kind: "output",
-        text: workbenchItemName(output, "output"),
+        text: `${internalCode} ${workbenchItemName(output, "output")}`,
         x: channelX + 8,
         y: outPort - 8,
         anchor: "start",

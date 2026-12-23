@@ -19,6 +19,7 @@ import {
 import {
   canonicalizeModel,
   remapChildIcomCodes,
+  remapSameLayerOutputCodes,
   resolveItem,
 } from "@/lib/idef0/icom-ref";
 import {
@@ -526,27 +527,34 @@ export function Idef0Studio() {
         inputs: parseIcomField(
           draft.inputs,
           "input",
-          icomPickerOptions(current, diagram.node, "input"),
+          icomPickerOptions(current, diagram.node, "input", selected.id),
         ),
         outputs: parseIcomField(
           draft.outputs,
           "output",
-          icomPickerOptions(current, diagram.node, "output"),
+          icomPickerOptions(current, diagram.node, "output", selected.id),
         ),
         controls: parseIcomField(
           draft.controls,
           "control",
-          icomPickerOptions(current, diagram.node, "control"),
+          icomPickerOptions(current, diagram.node, "control", selected.id),
         ),
         mechanisms: parseIcomField(
           draft.mechanisms,
           "mechanism",
-          icomPickerOptions(current, diagram.node, "mechanism"),
+          icomPickerOptions(current, diagram.node, "mechanism", selected.id),
         ),
       }));
       const after = findActivity(next, selected.id)?.activity;
       if (before && after) {
         next = remapChildIcomCodes(next, selected.id, before, after);
+        next = remapSameLayerOutputCodes(
+          next,
+          diagram.node,
+          selected.id,
+          before,
+          after,
+        );
       }
       return next;
     });
@@ -1392,7 +1400,7 @@ export function Idef0Studio() {
               ).map(([field, label, color]) => {
                 const kind = kindFromField(field);
                 const options = kind
-                  ? icomPickerOptions(model, diagram.node, kind)
+                  ? icomPickerOptions(model, diagram.node, kind, selected?.id)
                   : [];
                 const groups = [...new Set(options.map((option) => option.diagram))];
                 return (
@@ -1437,7 +1445,7 @@ export function Idef0Studio() {
                         setStatus("修改尚未套用");
                       }}
                     >
-                      <option value="">插入本圖與上層的{label}</option>
+                      <option value=""></option>
                       {groups.map((group) => (
                         <optgroup key={group} label={group}>
                           {options
