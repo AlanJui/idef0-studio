@@ -8,6 +8,8 @@ export type IcomItem = {
   code?: string;
   /** When true, this flow stays on the current layer and is not promoted upward. */
   local?: boolean;
+  /** Parent ICOM code this flow branches from, such as M1. The item keeps its own name. */
+  branch?: string;
 };
 
 export type FlowType = {

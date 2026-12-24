@@ -1035,3 +1035,56 @@ test("只在本層顯現會保存並在匯入後仍留在本層", () => {
     false,
   );
 });
+
+test("只在本層顯現後機制改畫通道括號與本層編號", () => {
+  let model = loadSampleModel();
+  const issue = analyzeCurrent(model, "A1").issues.find((item) => item.msg.includes("a300.py"));
+  assert.ok(issue);
+  model = markLocalOnly(model, "A1", issue!);
+  const svg = renderDiagramSvg(model, "A1");
+  assert.match(svg, /\(A1\.M1 a300\.py \(App\)\)/);
+  assert.doesNotMatch(svg, /M\? a300\.py/);
+  assert.doesNotMatch(svg, /A12\.M1/);
+  const layout = layoutDiagram(model, "A1");
+  const tunnel = layout.arrows.find((arrow) => arrow.id.includes("a300.py"));
+  assert.ok(tunnel);
+  assert.equal(tunnel!.points.at(-1)?.y, layout.boxes[1]?.y + layout.boxes[1]?.h);
+});
+
+test("上層機制分支保留邊界主線並寫出分支編號", () => {
+  let model = loadSampleModel();
+  model = updateActivity(model, "A1", "A11", (activity) => ({
+    ...activity,
+    mechanisms: [{ name: "a100.py", type: "5", branch: "M1" }],
+  }));
+  model = updateActivity(model, "A1", "A12", (activity) => ({
+    ...activity,
+    mechanisms: [{ name: "a300.py", type: "5", branch: "M1" }],
+  }));
+  model = updateActivity(model, "A1", "A13", (activity) => ({
+    ...activity,
+    mechanisms: [{ name: "a400.py", type: "5", branch: "M1" }],
+  }));
+  model = canonicalizeModel(model);
+  assert.equal(model.diagrams.A1.activities[0]?.mechanisms[0]?.branch, "M1");
+  assert.equal(model.diagrams.A1.activities[0]?.mechanisms[0]?.name, "a100.py");
+  const svg = renderDiagramSvg(model, "A1");
+  assert.match(svg, /M1 漢字標音工具 \(App\)/);
+  assert.match(svg, /M1\.1 a100\.py \(App\)/);
+  assert.match(svg, /M1\.2 a300\.py \(App\)/);
+  assert.match(svg, /M1\.3 a400\.py \(App\)/);
+  const layout = layoutDiagram(model, "A1");
+  const trunk = layout.arrows.find((arrow) => arrow.id === "branch-trunk-M1");
+  assert.ok(trunk);
+  assert.equal(trunk!.points[0]?.y, trunk!.points[1]?.y);
+  assert.ok((trunk!.points[0]?.x ?? 99) <= 36);
+  const dumped = dumpProjectYaml(model);
+  assert.match(dumped, /branch: M1/);
+  const roundtrip = projectToModel(parseProjectTree(dumped));
+  assert.equal(roundtrip.diagrams.A1.activities[1]?.mechanisms[0]?.branch, "M1");
+  assert.equal(roundtrip.diagrams.A1.activities[1]?.mechanisms[0]?.name, "a300.py");
+  assert.match(renderDiagramSvg(roundtrip, "A1"), /M1\.2 a300\.py \(App\)/);
+  const issues = analyzeCurrent(model, "A1").issues.map((issue) => issue.msg).join("\n");
+  assert.doesNotMatch(issues, /上層未列 M 機制 · a300\.py/);
+  assert.doesNotMatch(issues, /未分配 M1/);
+});

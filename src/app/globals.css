@@ -99,9 +99,11 @@ button:hover, .active { background: #def4ef; color: #006555; }
 .wb-svg svg { box-shadow: 0 3px 13px #14364a14; display: block; width: 100%; height: 100%; }
 .wb-svg [data-activity] { cursor: pointer; }
 .wb-edit input, .wb-edit textarea, .wb-edit select, .wb-modal textarea { width: 100%; margin: 4px 0 8px; }
-.wb-icom-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 4px; align-items: center; margin: 4px 0; }
+.wb-icom-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 4px; align-items: center; margin: 4px 0 10px; }
 .wb-icom-row input, .wb-icom-row select { width: 100%; margin: 0; }
 .wb-icom-row button { padding: 4px 7px; }
+.wb-icom-row select[aria-label$="畫法"] { grid-column: 1; }
+.wb-icom-row select[aria-label$="上層編號"] { grid-column: 2 / span 2; }
 .wb-type-table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; }
 .wb-type-table th, .wb-type-table td { border-bottom: 1px solid #dde5eb; padding: 6px 4px; text-align: left; vertical-align: top; }
 .wb-interface { max-height: 70vh; overflow: auto; }

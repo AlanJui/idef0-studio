@@ -6,7 +6,7 @@ import {
   parentActivityId,
   parentDiagramNode,
 } from "./model";
-import { canonicalizeModel, resolveItem, withResolvedIcom } from "./icom-ref";
+import { canonicalizeModel, parseIcomCode, resolveItem, withResolvedIcom } from "./icom-ref";
 import { workbenchItemName } from "./icom-label";
 import { ICOM_SHORT, type Activity, type IcomItem, type IcomKind, type Idef0Model } from "./types";
 
@@ -43,6 +43,33 @@ function itemsOf(activity: Activity, kind: IcomKind): IcomItem[] {
 
 function same(a: IcomItem, b: IcomItem): boolean {
   return itemKey(a) === itemKey(b);
+}
+
+function parentMatch(
+  parent: Activity,
+  kind: IcomKind,
+  item: IcomItem,
+): IcomItem | undefined {
+  const named = itemsOf(parent, kind).find((candidate) => same(item, candidate));
+  if (named) return named;
+  const parsed = parseIcomCode(item.branch ?? "");
+  if (!parsed || parsed.kind !== kind) return undefined;
+  return itemsOf(parent, kind)[parsed.index];
+}
+
+function assignedFromParent(
+  parent: Activity,
+  nodes: Activity[],
+  kind: IcomKind,
+  parentItem: IcomItem,
+  index: number,
+): boolean {
+  const code = `${ICOM_SHORT[kind]}${index + 1}`;
+  return nodes.some((node) =>
+    itemsOf(node, kind).some(
+      (item) => same(item, parentItem) || item.branch?.trim() === code,
+    ),
+  );
 }
 
 export function analyzeDiagram(
@@ -103,7 +130,7 @@ export function analyzeDiagram(
     if (nodes.length < 2) warn("分解圖建議配置 2–7 個功能");
     ICOM_KEYS.forEach((kind, t) => {
       itemsOf(parent, kind).forEach((v, index) => {
-        if (!ext[t].some((item) => same(v, item))) {
+        if (!ext[t].some((item) => same(v, item)) && !assignedFromParent(parent, nodes, kind, v, index)) {
           const noun = ICOM_AUDIT_LABEL[kind].replace(/^[ICOM]\s+/, "");
           warn(
             `未分配 ${ICOM_SHORT[kind]}${index + 1} ${noun} · ${workbenchItemName(v, kind)}`,
@@ -114,7 +141,7 @@ export function analyzeDiagram(
         }
       });
       ext[t].forEach((v) => {
-        const match = itemsOf(parent, kind).find((item) => same(v, item));
+        const match = parentMatch(parent, kind, v);
         if (!match && !v.local) {
           warn(`上層未列 ${ICOM_AUDIT_LABEL[kind]} · ${v.name}`, kind, v, "parent");
         } else if (match && match.type !== v.type) {
@@ -220,6 +247,7 @@ export function markLocalOnly(
       marked = true;
       const kept = { ...item, local: true };
       delete kept.code;
+      delete kept.branch;
       if (!kept.name) {
         kept.name = resolved.name;
         kept.type = item.type || resolved.type;

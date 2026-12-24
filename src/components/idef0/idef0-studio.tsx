@@ -50,6 +50,7 @@ import {
   icomPickerOptions,
   kindFromField,
 } from "@/lib/idef0/icom-picker";
+import { parentCodeOptions } from "@/lib/idef0/icom-draw";
 import { layoutDiagram } from "@/lib/idef0/layout";
 import { renderDiagramSvg } from "@/lib/idef0/render-svg";
 import { loadOrderSampleModel, loadSampleModel } from "@/lib/idef0/sample";
@@ -102,6 +103,7 @@ type IcomDraft = {
   type: string;
   code?: string;
   local?: boolean;
+  branch?: string;
 };
 
 type Draft = {
@@ -176,6 +178,7 @@ function itemsDraft(
     };
     if (item.code?.trim()) draft.code = item.code.trim();
     if (item.local) draft.local = true;
+    if (item.branch?.trim()) draft.branch = item.branch.trim();
     return draft;
   });
 }
@@ -205,6 +208,14 @@ function itemsFromDraft(
   return rows.flatMap((row) => {
     const name = row.name.trim();
     const type = row.type.trim();
+    if (row.branch?.trim()) {
+      if (!name) return [];
+      return [{ name, type, branch: row.branch.trim() }];
+    }
+    if (row.local) {
+      if (!name) return [];
+      return [{ name, type, local: true }];
+    }
     if (row.code) {
       const resolved = resolveItem(model, node, kind, {
         name: "",
@@ -216,9 +227,7 @@ function itemsFromDraft(
       }
     }
     if (!name) return [];
-    const next: IcomItem = { name, type };
-    if (row.local) next.local = true;
-    return [next];
+    return [{ name, type }];
   });
 }
 
@@ -1524,7 +1533,7 @@ export function Idef0Studio() {
               <small>
                 每列一項。型態從清單選擇。也可從選單插入本圖與上層的編號流程。
                 <br />
-                同名輸出自動接到輸入或控制
+                同名輸出自動接到輸入或控制。通道只在本層顯現，分支要指定上層編號。
               </small>
               {(
                 [
@@ -1541,6 +1550,9 @@ export function Idef0Studio() {
                   : [];
                 const groups = [...new Set(options.map((option) => option.diagram))];
                 const types = typeList(model);
+                const parentChoices = kind
+                  ? parentCodeOptions(model, diagram.node, kind)
+                  : [];
                 return (
                 <div key={field} id={String(field)} tabIndex={-1}>
                   <h3 style={{ color }}>
@@ -1567,7 +1579,7 @@ export function Idef0Studio() {
                       <select
                         aria-label={`${label}型態`}
                         value={row.type}
-                        disabled={Boolean(row.code)}
+                        disabled={Boolean(row.code) && !row.local && !row.branch}
                         onFocus={() => setFocusField(String(field))}
                         onChange={(event) => {
                           const type = event.target.value;
@@ -1601,6 +1613,67 @@ export function Idef0Studio() {
                       >
                         刪
                       </button>
+                      {diagram.node !== "A-0" ? (
+                        <>
+                          <select
+                            aria-label={`${label}畫法`}
+                            value={row.local ? "tunnel" : row.branch ? "branch" : "plain"}
+                            onFocus={() => setFocusField(String(field))}
+                            onChange={(event) => {
+                              const mode = event.target.value;
+                              setDraft((current) => ({
+                                ...current,
+                                [field]: (current[field] as IcomDraft[]).map((item, itemIndex) => {
+                                  if (itemIndex !== index) return item;
+                                  if (mode === "tunnel") {
+                                    return { name: item.name, type: item.type, local: true };
+                                  }
+                                  if (mode === "branch") {
+                                    return {
+                                      name: item.name,
+                                      type: item.type,
+                                      branch: item.branch || parentChoices[0]?.code || "",
+                                    };
+                                  }
+                                  return { name: item.name, type: item.type };
+                                }),
+                              }));
+                              setDirty(true);
+                              setStatus("修改尚未套用");
+                            }}
+                          >
+                            <option value="plain">一般</option>
+                            <option value="tunnel">通道</option>
+                            <option value="branch">分支</option>
+                          </select>
+                          {row.branch ? (
+                            <select
+                              aria-label={`${label}上層編號`}
+                              value={row.branch}
+                              onFocus={() => setFocusField(String(field))}
+                              onChange={(event) => {
+                                const branch = event.target.value;
+                                setDraft((current) => ({
+                                  ...current,
+                                  [field]: (current[field] as IcomDraft[]).map((item, itemIndex) =>
+                                    itemIndex === index ? { ...item, branch, local: undefined, code: undefined } : item,
+                                  ),
+                                }));
+                                setDirty(true);
+                                setStatus("修改尚未套用");
+                              }}
+                            >
+                              {parentChoices.map((choice) => (
+                                <option key={choice.code} value={choice.code}>
+                                  {choice.label}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <span />
+                          )}
+                        </>
+                      ) : null}
                     </div>
                   ))}
                   <button

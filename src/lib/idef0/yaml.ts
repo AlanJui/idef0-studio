@@ -18,7 +18,13 @@ import type {
   ProposalMeta,
 } from "./types";
 
-type RawItem = { name?: unknown; type?: unknown; code?: unknown; local?: unknown } | string;
+type RawItem = {
+  name?: unknown;
+  type?: unknown;
+  code?: unknown;
+  local?: unknown;
+  branch?: unknown;
+} | string;
 
 type RawActivity = {
   id?: unknown;
@@ -55,14 +61,16 @@ function asItems(raw: RawItem[] | undefined): IcomItem[] {
         return { name: text, type: "" };
       }
       const code = String(item?.code ?? "").trim();
-      if (code) return { name: "", type: "", code };
-      const parsed: { name: string; type: string; local?: boolean } = {
+      const branch = String(item?.branch ?? "").trim();
+      if (code && !branch) return { name: "", type: "", code };
+      const parsed: { name: string; type: string; local?: boolean; branch?: string } = {
         name: String(item?.name ?? ""),
         type: item?.type === undefined || item?.type === null ? "" : String(item.type),
       };
       if (item && typeof item === "object" && "local" in item && item.local) {
         parsed.local = true;
       }
+      if (branch) parsed.branch = branch;
       return parsed;
     })
   );
@@ -362,6 +370,9 @@ export function parseImportedYaml(files: { name: string; text: string }[]): Idef
 }
 
 function dumpItem(item: IcomItem): string {
+  if (item.branch?.trim()) {
+    return `{ name: ${yamlScalar(item.name)}, type: ${yamlScalar(item.type)}, branch: ${yamlScalar(item.branch.trim())} }`;
+  }
   if (item.code?.trim()) return yamlScalar(item.code.trim());
   const local = item.local ? ", local: true" : "";
   return `{ name: ${yamlScalar(item.name)}, type: ${yamlScalar(item.type)}${local} }`;
@@ -479,6 +490,9 @@ export function dumpCombinedYaml(model: Idef0Model): string {
 
 function serializeProjectItems(items: IcomItem[]): unknown[] {
   return items.map((item) => {
+    if (item.branch?.trim()) {
+      return { name: item.name, type: item.type, branch: item.branch.trim() };
+    }
     if (item.code?.trim()) return item.code.trim();
     const payload: { name: string; type: string; local?: boolean } = {
       name: item.name,

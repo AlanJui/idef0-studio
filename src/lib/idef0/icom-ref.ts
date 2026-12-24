@@ -89,6 +89,7 @@ function parentActivity(
 function namedItem(item: IcomItem): IcomItem {
   const next: IcomItem = { name: item.name.trim(), type: item.type.trim() };
   if (item.local) next.local = true;
+  if (item.branch?.trim()) next.branch = item.branch.trim();
   return next;
 }
 
@@ -159,6 +160,7 @@ export function resolveActivity(
     const resolved = itemsOf(activity, kind).map((item) => {
       const nextItem = resolveItem(model, diagramNode, kind, item);
       if (item.local) nextItem.local = true;
+      if (item.branch?.trim()) nextItem.branch = item.branch.trim();
       return nextItem;
     });
     Object.assign(next, setItems(next, kind, resolved));
@@ -207,6 +209,24 @@ function canonicalizeItem(
   const parentItems = parentActivity(model, node)
     ? itemsOf(parentActivity(model, node)!, kind)
     : [];
+  if (item.local) {
+    const kept = namedItem(item.code ? resolveItem(model, node, kind, item) : item);
+    kept.local = true;
+    delete kept.code;
+    delete kept.branch;
+    return kept;
+  }
+  const branch = item.branch?.trim() ?? "";
+  if (branch) {
+    const parsed = parseIcomCode(branch);
+    if (parsed?.kind === kind && parentItems[parsed.index]) {
+      const kept = namedItem(item);
+      kept.branch = branch;
+      delete kept.code;
+      delete kept.local;
+      return kept;
+    }
+  }
   const code = itemCode(item);
   if (code) {
     const parsed = parseIcomCode(code);
@@ -348,6 +368,19 @@ export function remapChildIcomCodes(
     child.activities = child.activities.map((activity) => {
       const updated = cloneActivity(activity);
       const remapped = itemsOf(updated, kind).flatMap((item) => {
+        const branch = item.branch?.trim() ?? "";
+        if (branch) {
+          const parsedBranch = parseIcomCode(branch);
+          if (!parsedBranch || parsedBranch.kind !== kind) return [cloneItem(item)];
+          const oldName = beforeNames[parsedBranch.index];
+          if (!oldName) return [];
+          let nextIndex = afterNames.findIndex((name) => name === oldName);
+          if (nextIndex < 0 && parsedBranch.index < afterNames.length) {
+            nextIndex = parsedBranch.index;
+          }
+          if (nextIndex < 0) return [];
+          return [{ ...cloneItem(item), branch: icomCodeAt(kind, nextIndex) }];
+        }
         const code = itemCode(item);
         if (!code) return [cloneItem(item)];
         const parsed = parseIcomCode(code);

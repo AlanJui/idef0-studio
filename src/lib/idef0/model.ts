@@ -9,6 +9,7 @@ export function cloneItem(item: IcomItem): IcomItem {
   const cloned: IcomItem = { name: item.name, type: item.type };
   if (item.code?.trim()) cloned.code = item.code.trim();
   if (item.local) cloned.local = true;
+  if (item.branch?.trim()) cloned.branch = item.branch.trim();
   return cloned;
 }
 
@@ -66,6 +67,8 @@ export function normalizeItems(items: IcomItem[] | undefined): IcomItem[] {
       const code = String(item?.code ?? "").trim();
       if (code) next.code = code;
       if (item?.local) next.local = true;
+      const branch = String(item?.branch ?? "").trim();
+      if (branch) next.branch = branch;
       return next;
     })
     .filter((item) => item.name || item.type || item.code);
