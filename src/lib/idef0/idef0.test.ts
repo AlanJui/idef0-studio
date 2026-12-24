@@ -10,7 +10,8 @@ import { verifyCurrent, verifyModel } from "./verify";
 import { renderDiagramSvg } from "./render-svg";
 import { renderDiagramDot } from "./render-dot";
 import { renderPlanningDot } from "./render-planning-dot";
-import { layerGraphviz } from "./layer-export";
+import { layerGraphviz, layerInterfaceView } from "./layer-export";
+import { interfaceListHtml } from "./interface-window";
 import { renderDiagramMermaid } from "./render-mermaid";
 import { layoutDiagram, type LayoutBox, type Point } from "./layout";
 import { createBlankModel, decomposeActivity, modelToProject, projectToModel } from "./model";
@@ -104,21 +105,28 @@ test("MV 範例 A3 機制以本層通道畫出", () => {
   const grok = model.types?.find((entry) => entry.name === "Grok Bot");
   assert.ok(grok);
   assert.equal(model.diagrams.A0.activities[2]?.id, "A3");
-  assert.equal(model.diagrams.A0.activities[2]?.mechanisms[0]?.name, "字幕前置作業");
+  assert.equal(model.diagrams.A0.activities[2]?.mechanisms[0]?.name, "漢字標音字幕輔助工具");
   assert.equal(model.diagrams.A0.activities[2]?.mechanisms[0]?.type, grok?.id);
   assert.equal(model.diagrams.A0.activities[2]?.mechanisms[0]?.local, true);
   assert.equal(
-    model.diagrams["A-0"].activities[0]?.mechanisms.some((item) => item.name === "字幕前置作業"),
+    model.diagrams["A-0"].activities[0]?.mechanisms.some((item) => item.name === "漢字標音字幕輔助工具"),
     false,
   );
   const svg = renderDiagramSvg(model, "A0");
-  assert.match(svg, /A0\.M1 字幕前置作業 \(Grok Bot\)/);
+  assert.match(svg, /A0\.M1 漢字標音字幕輔助工具 \(Grok Bot\)/);
   assert.match(svg, />\( \)</);
-  assert.doesNotMatch(svg, /M1\.1 字幕前置作業/);
-  assert.doesNotMatch(svg, /M\? 字幕前置作業/);
-  assert.doesNotMatch(renderDiagramSvg(model, "A-0"), /字幕前置作業/);
+  assert.doesNotMatch(svg, /M1\.1 漢字標音字幕輔助工具/);
+  assert.doesNotMatch(svg, /M\? 漢字標音字幕輔助工具/);
+  assert.doesNotMatch(renderDiagramSvg(model, "A-0"), /漢字標音字幕輔助工具/);
+  const layout = layoutDiagram(model, "A0");
+  const tunnelLabel = layout.labels.find((label) => label.text === "A0.M1 漢字標音字幕輔助工具 (Grok Bot)");
+  const tunnelArrow = layout.arrows.find((arrow) => arrow.tunnel && arrow.id.includes("漢字標音字幕輔助工具"));
+  assert.ok(tunnelLabel);
+  assert.ok(tunnelArrow);
+  assert.equal(tunnelLabel!.anchor, "middle");
+  assert.equal(tunnelLabel!.x, tunnelArrow!.points[0]?.x);
   assert.equal(
-    analyzeCurrent(model, "A0").issues.some((issue) => issue.msg.includes("字幕前置作業")),
+    analyzeCurrent(model, "A0").issues.some((issue) => issue.msg.includes("漢字標音字幕輔助工具")),
     false,
   );
   assert.equal(
@@ -126,12 +134,33 @@ test("MV 範例 A3 機制以本層通道畫出", () => {
     true,
   );
   const dumped = dumpProjectYaml(model);
-  assert.match(dumped, /name: 字幕前置作業/);
+  assert.match(dumped, /name: 漢字標音字幕輔助工具/);
   assert.match(dumped, /local: true/);
   assert.match(dumped, /name: Grok Bot/);
   const roundtrip = projectToModel(parseProjectTree(dumped));
   assert.equal(roundtrip.diagrams.A0.activities[2]?.mechanisms[0]?.local, true);
-  assert.match(renderDiagramSvg(roundtrip, "A0"), /A0\.M1 字幕前置作業 \(Grok Bot\)/);
+  assert.match(renderDiagramSvg(roundtrip, "A0"), /A0\.M1 漢字標音字幕輔助工具 \(Grok Bot\)/);
+});
+
+test("介面清單 HTML 含本層表格與關閉", () => {
+  const html = interfaceListHtml(layerInterfaceView(loadSampleModel(), "A1"));
+  assert.match(html, /本層介面清單/);
+  assert.match(html, /關閉/);
+  assert.match(html, /a100\.py/);
+  assert.match(html, /作業與 ICOM/);
+});
+
+test("MV 範例 A1 分支標籤靠左對齊", () => {
+  const model = loadSampleModel();
+  const svg = renderDiagramSvg(model, "A1");
+  assert.match(svg, /M1\.1 a100\.py \(App\)/);
+  assert.match(svg, /M1\.2 a300\.py \(App\)/);
+  assert.match(svg, /M1\.3 a400\.py \(App\)/);
+  assert.match(svg, /M1\.4 c200\.py \(App\)/);
+  const layout = layoutDiagram(model, "A1");
+  const branchLabels = layout.labels.filter((label) => /^M1\.[1-4] /.test(label.text));
+  assert.equal(branchLabels.length, 4);
+  assert.ok(branchLabels.every((label) => label.anchor === "start"));
 });
 
 test("專案 YAML 匯出會寫入 process id", () => {
@@ -1046,6 +1075,11 @@ test("上層輸出不另編同層代號，本層輸出填完即編號", () => {
 
 test("只在本層顯現會保存並在匯入後仍留在本層", () => {
   let model = loadSampleModel();
+  model = updateActivity(model, "A1", "A12", (activity) => ({
+    ...activity,
+    mechanisms: [{ name: "a300.py", type: "5" }],
+  }));
+  model = canonicalizeModel(model);
   const issues = analyzeCurrent(model, "A1").issues;
   const local = issues.find((issue) => issue.msg.includes("a300.py"));
   assert.ok(local);
@@ -1074,6 +1108,11 @@ test("只在本層顯現會保存並在匯入後仍留在本層", () => {
 
 test("只在本層顯現後機制改畫通道括號與本層編號", () => {
   let model = loadSampleModel();
+  model = updateActivity(model, "A1", "A12", (activity) => ({
+    ...activity,
+    mechanisms: [{ name: "a300.py", type: "5" }],
+  }));
+  model = canonicalizeModel(model);
   const issue = analyzeCurrent(model, "A1").issues.find((item) => item.msg.includes("a300.py"));
   assert.ok(issue);
   model = markLocalOnly(model, "A1", issue!);
@@ -1088,6 +1127,10 @@ test("只在本層顯現後機制改畫通道括號與本層編號", () => {
   assert.ok(tunnel);
   assert.equal(tunnel!.tunnel, true);
   assert.equal(tunnel!.points.at(-1)?.y, layout.boxes[1]?.y + layout.boxes[1]?.h);
+  const tunnelLabel = layout.labels.find((label) => label.text === "A1.M1 a300.py (App)");
+  assert.ok(tunnelLabel);
+  assert.equal(tunnelLabel!.anchor, "middle");
+  assert.equal(tunnelLabel!.x, tunnel!.points[0]?.x);
 });
 
 test("上層機制分支保留邊界主線並寫出分支編號", () => {

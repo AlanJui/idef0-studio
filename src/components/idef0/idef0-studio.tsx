@@ -8,7 +8,8 @@ import {
   markLocalOnly,
   totalDecompositionIssues,
 } from "@/lib/idef0/analyze";
-import { canPickDirectory, folderStore, putFiles } from "@/lib/idef0/folder";
+import { canPickDirectory, folderStore, putFiles, readNamedFile } from "@/lib/idef0/folder";
+import { interfaceListHtml } from "@/lib/idef0/interface-window";
 import {
   currentLayerFiles,
   layerBaseName,
@@ -254,7 +255,7 @@ export function Idef0Studio() {
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [modal, setModal] = useState<
-    null | "source" | "help" | "matrix" | "folder" | "proposal" | "new" | "export" | "types" | "add"
+    null | "source" | "help" | "folder" | "proposal" | "new" | "export" | "types" | "add"
   >(null);
   const [typeNameDraft, setTypeNameDraft] = useState("");
   const [typeEdits, setTypeEdits] = useState<Record<string, string>>({});
@@ -274,8 +275,14 @@ export function Idef0Studio() {
   const [planTemplate, setPlanTemplate] = useState<"1" | "2">("1");
   const [focusField, setFocusField] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const switchDirRef = useRef<HTMLInputElement>(null);
   const paperRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const interfaceWinRef = useRef<Window | null>(null);
+  const [interfaceOpen, setInterfaceOpen] = useState(false);
+  const [interfaceFallback, setInterfaceFallback] = useState(false);
+  const [interfacePos, setInterfacePos] = useState({ x: 80, y: 80 });
+  const interfaceDragRef = useRef<{ dx: number; dy: number } | null>(null);
   const [hydrated, setHydrated] = useState(false);
   const dirtyRef = useRef(false);
   const viewScaleRef = useRef(1);
@@ -400,6 +407,14 @@ export function Idef0Studio() {
     if (modal && !dialog.open) dialog.showModal();
     if (!modal && dialog.open) dialog.close();
   }, [modal]);
+
+  useEffect(() => {
+    const win = interfaceWinRef.current;
+    if (!interfaceOpen || !win || win.closed) return;
+    win.document.open();
+    win.document.write(interfaceListHtml(layerInterfaceView(model, diagram.node)));
+    win.document.close();
+  }, [diagram.node, interfaceOpen, model]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -852,6 +867,99 @@ export function Idef0Studio() {
     }
   }
 
+  async function openProjectYaml(text: string) {
+    replaceModel(parseImportedYaml([{ name: "專案.yaml", text }]));
+    setStatus("已開啟 專案.yaml");
+    setError(null);
+  }
+
+  async function switchProjectFromDirectory(dir: FileSystemDirectoryHandle) {
+    const text = await readNamedFile(dir, "專案.yaml");
+    if (text == null) {
+      setError("所選目錄沒有 專案.yaml，目前專案仍保持開啟。");
+      return;
+    }
+    setFolder(dir);
+    try {
+      await folderStore("write", dir);
+    } catch {
+      // Directory can still be used for this session.
+    }
+    await openProjectYaml(text);
+  }
+
+  async function switchProject() {
+    if (!guardDirty()) return;
+    if (canPickDirectory()) {
+      try {
+        const handle = await window.showDirectoryPicker?.({
+          mode: "read",
+          id: "idef0-work",
+        });
+        if (!handle) return;
+        await switchProjectFromDirectory(handle);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setError(err instanceof Error ? err.message : "無法開啟所選目錄");
+      }
+      return;
+    }
+    switchDirRef.current?.click();
+  }
+
+  async function onSwitchDirectoryFiles(files: FileList | null) {
+    if (!files?.length) return;
+    const project = [...files].find((file) => {
+      const relative = file.webkitRelativePath || file.name;
+      const parts = relative.split("/").filter(Boolean);
+      return parts[parts.length - 1] === "專案.yaml" && parts.length <= 2;
+    });
+    if (!project) {
+      setError("所選目錄沒有 專案.yaml，目前專案仍保持開啟。");
+      return;
+    }
+    try {
+      await openProjectYaml(await project.text());
+    } catch (err) {
+      setError(err instanceof Error ? `無法開啟：${err.message}` : "無法開啟 專案.yaml");
+    }
+  }
+
+  function openInterfaceList() {
+    const popup = window.open(
+      "",
+      "idef0-interface-list",
+      "popup=yes,width=760,height=680",
+    );
+    if (popup) {
+      interfaceWinRef.current = popup;
+      setInterfaceFallback(false);
+      setInterfaceOpen(true);
+      popup.document.open();
+      popup.document.write(interfaceListHtml(layerInterfaceView(model, diagram.node)));
+      popup.document.close();
+      const timer = window.setInterval(() => {
+        if (popup.closed) {
+          window.clearInterval(timer);
+          if (interfaceWinRef.current === popup) {
+            interfaceWinRef.current = null;
+            setInterfaceOpen(false);
+          }
+        }
+      }, 400);
+      return;
+    }
+    setInterfaceFallback(true);
+    setInterfaceOpen(true);
+  }
+
+  function closeInterfaceList() {
+    interfaceWinRef.current?.close();
+    interfaceWinRef.current = null;
+    setInterfaceOpen(false);
+    setInterfaceFallback(false);
+  }
+
   async function chooseFolder() {
     if (!canPickDirectory()) {
       setFolderInfo("請用 Chrome 或 Edge 直接開啟，或使用 ZIP。");
@@ -1081,6 +1189,9 @@ export function Idef0Studio() {
         >
           新建
         </button>
+        <button type="button" onClick={() => void switchProject()}>
+          切換
+        </button>
         <button
           type="button"
           className="go"
@@ -1148,6 +1259,17 @@ export function Idef0Studio() {
             event.target.value = "";
           }}
         />
+        <input
+          ref={switchDirRef}
+          hidden
+          multiple
+          type="file"
+          {...{ webkitdirectory: "", directory: "" }}
+          onChange={(event) => {
+            void onSwitchDirectoryFiles(event.target.files);
+            event.target.value = "";
+          }}
+        />
         <button
           type="button"
           className="go"
@@ -1186,9 +1308,6 @@ export function Idef0Studio() {
         >
           編輯 YAML
         </button>
-        <button type="button" onClick={() => setModal("help")}>
-          使用說明
-        </button>
         <button
           type="button"
           onClick={() => {
@@ -1204,6 +1323,9 @@ export function Idef0Studio() {
           }}
         >
           製作《系統企劃書》
+        </button>
+        <button type="button" onClick={() => setModal("help")}>
+          使用說明
         </button>
       </header>
 
@@ -1242,7 +1364,7 @@ export function Idef0Studio() {
             </button>
           ) : null}
           <hr />
-          <button type="button" onClick={() => setModal("matrix")}>
+          <button type="button" onClick={() => openInterfaceList()}>
             查看介面清單
           </button>
         </aside>
@@ -1828,87 +1950,6 @@ export function Idef0Studio() {
               </button>
             </>
           ) : null}
-          {modal === "matrix" ? (
-            <>
-              <h2>本層介面清單</h2>
-              {(() => {
-                const view = layerInterfaceView(model, diagram.node);
-                return (
-                  <div className="wb-interface">
-                    <p>{view.title}</p>
-                    <h3>作業與 ICOM</h3>
-                    <table className="wb-type-table">
-                      <thead>
-                        <tr>
-                          <th>作業</th>
-                          <th>I 輸入</th>
-                          <th>C 控制</th>
-                          <th>O 輸出</th>
-                          <th>M 機制</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {view.activities.map((activity) => (
-                          <tr key={activity.id}>
-                            <td>
-                              {activity.id} {activity.name}
-                            </td>
-                            <td>{activity.inputs.join("、") || "—"}</td>
-                            <td>{activity.controls.join("、") || "—"}</td>
-                            <td>{activity.outputs.join("、") || "—"}</td>
-                            <td>{activity.mechanisms.join("、") || "—"}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                    <h3>介面流向</h3>
-                    <table className="wb-type-table">
-                      <thead>
-                        <tr>
-                          <th>來源</th>
-                          <th>介面</th>
-                          <th>型態</th>
-                          <th>接收端</th>
-                          <th>類別</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {view.flows.map((row, index) => (
-                          <tr key={`${row.source}-${row.name}-${row.target}-${index}`}>
-                            <td>{row.source}</td>
-                            <td>{row.name}</td>
-                            <td>{row.type || "—"}</td>
-                            <td>{row.target}</td>
-                            <td>{row.kind}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                    <h3>機制</h3>
-                    {view.mechanisms.length ? (
-                      <ul>
-                        {view.mechanisms.map((name) => (
-                          <li key={name}>{name}</li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p>本層沒有機制。</p>
-                    )}
-                    {view.issues.length ? (
-                      <>
-                        <h3>檢核</h3>
-                        <ul>
-                          {view.issues.map((issue) => (
-                            <li key={issue}>{issue}</li>
-                          ))}
-                        </ul>
-                      </>
-                    ) : null}
-                  </div>
-                );
-              })()}
-            </>
-          ) : null}
           {modal === "add" ? (
             <>
               <h2>新增功能</h2>
@@ -2422,6 +2463,114 @@ export function Idef0Studio() {
                   刪除作業
                 </button>
               </>
+            );
+          })()}
+        </div>
+      ) : null}
+      {interfaceOpen && interfaceFallback ? (
+        <div
+          className="wb-interface-panel"
+          style={{ left: interfacePos.x, top: interfacePos.y }}
+        >
+          <button type="button" className="wb-close" onClick={() => closeInterfaceList()}>
+            關閉
+          </button>
+          <h2
+            onPointerDown={(event) => {
+              interfaceDragRef.current = {
+                dx: event.clientX - interfacePos.x,
+                dy: event.clientY - interfacePos.y,
+              };
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }}
+            onPointerMove={(event) => {
+              const drag = interfaceDragRef.current;
+              if (!drag) return;
+              setInterfacePos({
+                x: event.clientX - drag.dx,
+                y: event.clientY - drag.dy,
+              });
+            }}
+            onPointerUp={() => {
+              interfaceDragRef.current = null;
+            }}
+          >
+            本層介面清單
+          </h2>
+          {(() => {
+            const view = layerInterfaceView(model, diagram.node);
+            return (
+              <div className="wb-interface">
+                <p>{view.title}</p>
+                <h3>作業與 ICOM</h3>
+                <table className="wb-type-table">
+                  <thead>
+                    <tr>
+                      <th>作業</th>
+                      <th>I 輸入</th>
+                      <th>C 控制</th>
+                      <th>O 輸出</th>
+                      <th>M 機制</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {view.activities.map((activity) => (
+                      <tr key={activity.id}>
+                        <td>
+                          {activity.id} {activity.name}
+                        </td>
+                        <td>{activity.inputs.join("、") || "—"}</td>
+                        <td>{activity.controls.join("、") || "—"}</td>
+                        <td>{activity.outputs.join("、") || "—"}</td>
+                        <td>{activity.mechanisms.join("、") || "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <h3>介面流向</h3>
+                <table className="wb-type-table">
+                  <thead>
+                    <tr>
+                      <th>來源</th>
+                      <th>介面</th>
+                      <th>型態</th>
+                      <th>接收端</th>
+                      <th>類別</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {view.flows.map((row, index) => (
+                      <tr key={`${row.source}-${row.name}-${row.target}-${index}`}>
+                        <td>{row.source}</td>
+                        <td>{row.name}</td>
+                        <td>{row.type || "—"}</td>
+                        <td>{row.target}</td>
+                        <td>{row.kind}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <h3>機制</h3>
+                {view.mechanisms.length ? (
+                  <ul>
+                    {view.mechanisms.map((name) => (
+                      <li key={name}>{name}</li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p>本層沒有機制。</p>
+                )}
+                {view.issues.length ? (
+                  <>
+                    <h3>檢核</h3>
+                    <ul>
+                      {view.issues.map((issue) => (
+                        <li key={issue}>{issue}</li>
+                      ))}
+                    </ul>
+                  </>
+                ) : null}
+              </div>
             );
           })()}
         </div>

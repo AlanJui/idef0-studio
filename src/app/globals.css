@@ -157,6 +157,28 @@ button:hover, .active { background: #def4ef; color: #006555; }
 .plan-text { max-height: 42vh; overflow: auto; white-space: pre-wrap; }
 .wb-modal pre { white-space: pre-wrap; }
 
+.wb-interface-panel {
+  position: fixed;
+  z-index: 40;
+  width: min(720px, 92vw);
+  max-height: 80vh;
+  overflow: auto;
+  padding: 18px 20px 22px;
+  background: white;
+  color: #203950;
+  border: 1px solid #c5d2dc;
+  border-radius: 12px;
+  box-shadow: 0 16px 40px #10273955;
+}
+.wb-interface-panel h2 { margin: 0 0 12px; font-size: 18px; cursor: move; }
+.wb-interface-panel table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; }
+.wb-interface-panel th, .wb-interface-panel td {
+  border: 1px solid #c5d2dc;
+  padding: 6px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+
 @media (max-width: 1050px) {
   .wb-main { grid-template-columns: 165px 1fr 235px; }
   .wb-tree, .wb-edit { padding: 9px; }

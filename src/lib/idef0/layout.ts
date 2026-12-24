@@ -534,9 +534,9 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
         text: tunnel
           ? tunnelLabel(tunnel, item, "input")
           : boundaryIcomLabel("input", parent?.inputs ?? [], item),
-        x: box.x - (tunnel ? 58 : 44),
-        y: port + 4,
-        anchor: "end",
+        x: tunnel ? box.x - 18 : box.x - 44,
+        y: tunnel ? port + 18 : port + 4,
+        anchor: tunnel ? "middle" : "end",
       });
       arrows.push({
         id: `ext-in-${key}-${activity.id}`,
@@ -573,9 +573,9 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
         text: tunnel
           ? tunnelLabel(tunnel, item, "output")
           : outputDiagramLabel(activity, index, item, parent?.outputs ?? []),
-        x: box.x + box.w + (tunnel ? 58 : 44),
-        y: port + 4,
-        anchor: "start",
+        x: tunnel ? box.x + box.w + 18 : box.x + box.w + 44,
+        y: tunnel ? port + 18 : port + 4,
+        anchor: tunnel ? "middle" : "start",
       });
     });
 
@@ -592,9 +592,9 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
         text: tunnel
           ? tunnelLabel(tunnel, item, "control")
           : boundaryIcomLabel("control", parent?.controls ?? [], item),
-        x: tunnel ? port + 16 : port,
+        x: port,
         y: box.y - 34,
-        anchor: tunnel ? "start" : "middle",
+        anchor: "middle",
       });
       arrows.push({
         id: `ext-ctrl-${key}-${activity.id}`,
@@ -623,9 +623,9 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
         text: tunnel
           ? tunnelLabel(tunnel, item, "mechanism")
           : boundaryIcomLabel("mechanism", parent?.mechanisms ?? [], item),
-        x: tunnel ? port + 16 : port,
+        x: port,
         y: labelY,
-        anchor: tunnel ? "start" : "middle",
+        anchor: "middle",
       });
       arrows.push({
         id: `ext-mech-${key}-${activity.id}`,

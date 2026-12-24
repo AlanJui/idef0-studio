@@ -35,6 +35,20 @@ export function folderStore(
   });
 }
 
+export async function readNamedFile(
+  dir: FileSystemDirectoryHandle,
+  name: string,
+): Promise<string | null> {
+  try {
+    const handle = await dir.getFileHandle(name);
+    const file = await handle.getFile();
+    return file.text();
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "NotFoundError") return null;
+    throw error;
+  }
+}
+
 export async function putFiles(
   dir: FileSystemDirectoryHandle,
   files: [string, string][]

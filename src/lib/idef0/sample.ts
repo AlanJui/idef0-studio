@@ -82,7 +82,9 @@ process:
         controls:
           - C1
         mechanisms:
-          - M1
+          - name: a100.py
+            type: "5"
+            branch: M1
         process: []
       - id: A12
         name: 校訂漢字讀音
@@ -98,6 +100,7 @@ process:
         mechanisms:
           - name: a300.py
             type: "5"
+            branch: M1
         process: []
       - id: A13
         name: 製作標音網頁
@@ -112,8 +115,10 @@ process:
         mechanisms:
           - name: a400.py
             type: "5"
+            branch: M1
           - name: c200.py
             type: "5"
+            branch: M1
         process: []
   - id: A2
     name: 製作閩南話誦讀語音
@@ -188,7 +193,7 @@ process:
     controls:
       - C1
     mechanisms:
-      - name: 字幕前置作業
+      - name: 漢字標音字幕輔助工具
         type: "12"
         local: true
     process: []
