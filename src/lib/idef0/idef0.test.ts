@@ -16,7 +16,7 @@ import { renderDiagramMermaid } from "./render-mermaid";
 import { layoutDiagram, type LayoutBox, type Point } from "./layout";
 import { createBlankModel, decomposeActivity, modelToProject, projectToModel } from "./model";
 import { dumpProjectYaml, parseProjectTree } from "./yaml";
-import { matchFilePattern, SWITCH_FILE_PATTERN } from "./folder";
+import { SWITCH_FILE_PATTERN, SWITCH_OPEN_FILTERS } from "./folder";
 import { analyzeCurrent, markLocalOnly } from "./analyze";
 import {
   PLANNING_DOCUMENT_FILENAME,
@@ -1192,11 +1192,15 @@ test("上層機制分支保留邊界主線並寫出分支編號", () => {
   assert.doesNotMatch(issues, /未分配 M1/);
 });
 
-test("切換預設檔名樣式可對上專案 YAML 與編號副本", () => {
+test("切換開啟對話框預設為專案檔案並提供三種檔案類型", () => {
   assert.equal(SWITCH_FILE_PATTERN, "專案*.yaml");
-  assert.equal(matchFilePattern("專案.yaml", SWITCH_FILE_PATTERN), true);
-  assert.equal(matchFilePattern("專案 (1).yaml", SWITCH_FILE_PATTERN), true);
-  assert.equal(matchFilePattern("專案 (3).yaml", SWITCH_FILE_PATTERN), true);
-  assert.equal(matchFilePattern("壞檔.yaml", SWITCH_FILE_PATTERN), false);
-  assert.equal(matchFilePattern("專案 (1).yaml", "專案 (1).yaml"), true);
+  assert.deepEqual(
+    SWITCH_OPEN_FILTERS.map((filter) => filter.description),
+    ["專案檔案 (專案*.yaml)", "YAML檔案 (*.yaml)", "所有檔案 (*.*)"],
+  );
+  assert.equal(SWITCH_OPEN_FILTERS[2]?.description, "所有檔案 (*.*)");
+  assert.match(SWITCH_OPEN_FILTERS[2]?.description ?? "", /\*\.\*/);
+  const allFiles = SWITCH_OPEN_FILTERS[2]?.accept["*/*"] ?? [];
+  assert.ok(allFiles.includes(".txt"));
+  assert.ok(allFiles.includes(".yaml"));
 });

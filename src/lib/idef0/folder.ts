@@ -2,33 +2,80 @@ const DB_NAME = "idef0-local-folders";
 
 export const SWITCH_FILE_PATTERN = "專案*.yaml";
 
+const YAML_ACCEPT = {
+  "text/yaml": [".yaml", ".yml"],
+  "application/x-yaml": [".yaml", ".yml"],
+  "text/x-yaml": [".yaml", ".yml"],
+};
+
+// Chrome drops a picker type that has no file extension, so *.* cannot be
+// passed through. These extensions keep the third choice in the dialog.
+const ALL_FILE_EXTENSIONS = [
+  ".yaml",
+  ".yml",
+  ".txt",
+  ".json",
+  ".md",
+  ".csv",
+  ".xml",
+  ".html",
+  ".htm",
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".svg",
+  ".webp",
+  ".pdf",
+  ".zip",
+  ".js",
+  ".css",
+  ".py",
+  ".bin",
+];
+
+export const SWITCH_OPEN_FILTERS = [
+  {
+    description: "專案檔案 (專案*.yaml)",
+    accept: YAML_ACCEPT,
+  },
+  {
+    description: "YAML檔案 (*.yaml)",
+    accept: YAML_ACCEPT,
+  },
+  {
+    description: "所有檔案 (*.*)",
+    accept: {
+      "application/octet-stream": ALL_FILE_EXTENSIONS,
+      "*/*": ALL_FILE_EXTENSIONS,
+    },
+  },
+];
+
 export function canPickDirectory(): boolean {
   return typeof window !== "undefined" && typeof window.showDirectoryPicker === "function" && window.top === window.self;
 }
 
-export function matchFilePattern(name: string, pattern: string): boolean {
-  const escaped = pattern
-    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
-    .replace(/\*/g, ".*")
-    .replace(/\?/g, ".");
-  return new RegExp(`^${escaped}$`, "i").test(name);
+export function canOpenFilePicker(): boolean {
+  return typeof window !== "undefined" && typeof window.showOpenFilePicker === "function" && window.top === window.self;
 }
 
-export function isYamlFileName(name: string): boolean {
-  return /\.ya?ml$/i.test(name);
-}
-
-export async function listDirectoryFileNames(
-  dir: FileSystemDirectoryHandle,
-): Promise<string[]> {
-  const names: string[] = [];
-  const iterable = dir as FileSystemDirectoryHandle & {
-    entries: () => AsyncIterableIterator<[string, FileSystemHandle]>;
-  };
-  for await (const [name, handle] of iterable.entries()) {
-    if (handle.kind === "file") names.push(name);
+export async function pickSwitchFile(): Promise<{ name: string; text: string } | null> {
+  if (!canOpenFilePicker() || !window.showOpenFilePicker) return null;
+  try {
+    const [handle] = await window.showOpenFilePicker({
+      id: "idef0-switch",
+      multiple: false,
+      excludeAcceptAllOption: true,
+      types: SWITCH_OPEN_FILTERS,
+    });
+    if (!handle) return null;
+    const file = await handle.getFile();
+    return { name: file.name, text: await file.text() };
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") return null;
+    throw error;
   }
-  return names.sort((a, b) => a.localeCompare(b, "zh-Hant"));
 }
 
 export function folderStore(
@@ -60,20 +107,6 @@ export function folderStore(
       }
     };
   });
-}
-
-export async function readNamedFile(
-  dir: FileSystemDirectoryHandle,
-  name: string,
-): Promise<string | null> {
-  try {
-    const handle = await dir.getFileHandle(name);
-    const file = await handle.getFile();
-    return file.text();
-  } catch (error) {
-    if (error instanceof DOMException && error.name === "NotFoundError") return null;
-    throw error;
-  }
 }
 
 export async function putFiles(
@@ -150,5 +183,14 @@ declare global {
       mode?: "read" | "readwrite";
       id?: string;
     }) => Promise<FileSystemDirectoryHandle>;
+    showOpenFilePicker?: (options?: {
+      multiple?: boolean;
+      excludeAcceptAllOption?: boolean;
+      id?: string;
+      types?: {
+        description?: string;
+        accept: Record<string, string[]>;
+      }[];
+    }) => Promise<FileSystemFileHandle[]>;
   }
 }

@@ -9,14 +9,11 @@ import {
   totalDecompositionIssues,
 } from "@/lib/idef0/analyze";
 import {
+  canOpenFilePicker,
   canPickDirectory,
   folderStore,
-  isYamlFileName,
-  listDirectoryFileNames,
-  matchFilePattern,
+  pickSwitchFile,
   putFiles,
-  readNamedFile,
-  SWITCH_FILE_PATTERN,
 } from "@/lib/idef0/folder";
 import { interfaceListHtml } from "@/lib/idef0/interface-window";
 import {
@@ -273,7 +270,6 @@ export function Idef0Studio() {
     | "export"
     | "types"
     | "add"
-    | "switch"
   >(null);
   const [typeNameDraft, setTypeNameDraft] = useState("");
   const [typeEdits, setTypeEdits] = useState<Record<string, string>>({});
@@ -287,11 +283,6 @@ export function Idef0Studio() {
   const [sourceText, setSourceText] = useState("");
   const [folder, setFolder] = useState<FileSystemDirectoryHandle | null>(null);
   const [folderInfo, setFolderInfo] = useState("");
-  const [switchDir, setSwitchDir] = useState<FileSystemDirectoryHandle | null>(null);
-  const [switchName, setSwitchName] = useState(SWITCH_FILE_PATTERN);
-  const [switchFiles, setSwitchFiles] = useState<string[]>([]);
-  const [switchSelected, setSwitchSelected] = useState<string | null>(null);
-  const [switchInfo, setSwitchInfo] = useState("");
   const [plan, setPlan] = useState<ProposalMeta>({});
   const [planStatus, setPlanStatus] = useState("");
   const [planText, setPlanText] = useState("");
@@ -898,103 +889,27 @@ export function Idef0Studio() {
     setError(null);
   }
 
-  async function refreshSwitchFiles(
-    dir: FileSystemDirectoryHandle,
-    pattern: string,
-  ) {
-    const names = (await listDirectoryFileNames(dir)).filter(isYamlFileName);
-    setSwitchFiles(names);
-    const matches = names.filter((name) => matchFilePattern(name, pattern));
-    setSwitchSelected((current) =>
-      current && names.includes(current) ? current : matches.length === 1 ? matches[0] : null,
-    );
-  }
-
-  async function chooseSwitchFolder() {
-    if (!canPickDirectory()) {
-      setSwitchInfo("請用 Chrome 或 Edge 直接開啟，或改用下方選擇 YAML 檔。");
-      return;
-    }
-    try {
-      const handle = await window.showDirectoryPicker?.({
-        mode: "read",
-        id: "idef0-work",
-      });
-      if (!handle) return;
-      setSwitchDir(handle);
-      setSwitchInfo("");
-      await refreshSwitchFiles(handle, switchName);
-    } catch (err) {
-      if (err instanceof DOMException && err.name === "AbortError") {
-        setSwitchInfo("已取消選擇目錄。");
-        return;
-      }
-      setSwitchInfo("未取得資料夾權限，請改選其他目錄。");
-    }
-  }
-
   async function switchProject() {
     if (!guardDirty()) return;
-    setSwitchName(SWITCH_FILE_PATTERN);
-    setSwitchSelected(null);
-    setSwitchInfo("");
     setError(null);
-    if (folder) {
-      setSwitchDir(folder);
-      try {
-        await refreshSwitchFiles(folder, SWITCH_FILE_PATTERN);
-      } catch {
-        setSwitchFiles([]);
-        setSwitchInfo("無法列出目前工作目錄的檔案，請重新選擇目錄。");
-      }
-    } else {
-      setSwitchDir(null);
-      setSwitchFiles([]);
-    }
-    setModal("switch");
-  }
-
-  async function confirmSwitch() {
-    const typed = switchName.trim() || SWITCH_FILE_PATTERN;
-    if (!switchDir) {
-      if (!canPickDirectory()) {
-        switchFileRef.current?.click();
-        return;
-      }
-      setSwitchInfo("請先選擇工作目錄。");
-      return;
-    }
-    const pattern = /[*?]/.test(typed);
-    const fileName = pattern ? switchSelected : typed;
-    if (!fileName || (pattern && !matchFilePattern(fileName, typed))) {
-      setSwitchInfo("請選擇要開啟的 YAML 檔。");
+    if (!canOpenFilePicker()) {
+      switchFileRef.current?.click();
       return;
     }
     try {
-      const text = await readNamedFile(switchDir, fileName);
-      if (text == null || !text.trim()) {
-        setError(`無法開啟 ${fileName}，目前專案仍保持開啟。`);
-        setModal(null);
+      const picked = await pickSwitchFile();
+      if (!picked) return;
+      if (!picked.text.trim()) {
+        setError(`無法開啟 ${picked.name}，目前專案仍保持開啟。`);
         return;
       }
-      const next = parseImportedYaml([{ name: fileName, text }]);
-      setFolder(switchDir);
-      try {
-        await folderStore("write", switchDir);
-      } catch {
-        // Directory can still be used for this session.
-      }
-      setModal(null);
-      if (!replaceModel(next)) return;
-      setStatus(`已開啟 ${fileName}`);
-      setError(null);
+      await openProjectYaml(picked.name, picked.text);
     } catch (err) {
       setError(
         err instanceof Error
           ? `無法開啟：${err.message}。目前專案仍保持開啟。`
           : "無法開啟所選檔案，目前專案仍保持開啟。",
       );
-      setModal(null);
     }
   }
 
@@ -1355,7 +1270,7 @@ export function Idef0Studio() {
           ref={switchFileRef}
           hidden
           type="file"
-          accept=".yaml,.yml"
+          accept=".yaml,.yml,*/*"
           onChange={(event) => {
             void onSwitchFiles(event.target.files);
             event.target.value = "";
@@ -2267,78 +2182,6 @@ export function Idef0Studio() {
                 }}
               >
                 建立
-              </button>
-            </>
-          ) : null}
-          {modal === "switch" ? (
-            <>
-              <h2>切換</h2>
-              <h3>工作目錄</h3>
-              <p>
-                目前位置　<b>{switchDir?.name || "尚未選取"}</b>
-              </p>
-              <button
-                type="button"
-                className="go"
-                onClick={() => void chooseSwitchFolder()}
-              >
-                選擇資料夾
-              </button>
-              <p className="wb-warn">{switchInfo}</p>
-              <div className="wb-switch-files" role="listbox" aria-label="YAML 檔案">
-                {switchFiles.length ? (
-                  switchFiles.map((name) => (
-                    <button
-                      key={name}
-                      type="button"
-                      role="option"
-                      aria-selected={switchSelected === name}
-                      onClick={() => {
-                        setSwitchSelected(name);
-                        setSwitchName(name);
-                      }}
-                    >
-                      {name}
-                    </button>
-                  ))
-                ) : (
-                  <p style={{ margin: "8px 10px" }}>
-                    {switchDir ? "這個目錄沒有 YAML 檔。" : "請先選擇工作目錄。"}
-                  </p>
-                )}
-              </div>
-              <label>
-                檔案名稱
-                <input
-                  aria-label="檔案名稱"
-                  value={switchName}
-                  onChange={(event) => {
-                    const next = event.target.value;
-                    setSwitchName(next);
-                    if (switchFiles.includes(next)) setSwitchSelected(next);
-                  }}
-                />
-              </label>
-              <p className="wb-switch-type">存檔類型：YAML 檔案 (*.yaml)</p>
-              {!canPickDirectory() ? (
-                <p>
-                  <button
-                    type="button"
-                    onClick={() => switchFileRef.current?.click()}
-                  >
-                    選擇 YAML 檔
-                  </button>
-                </p>
-              ) : null}
-              <button
-                type="button"
-                className="go"
-                onClick={() => void confirmSwitch()}
-              >
-                開啟
-              </button>{" "}
-              <button type="button" onClick={() => setModal(null)}>
-                取消
               </button>
             </>
           ) : null}
