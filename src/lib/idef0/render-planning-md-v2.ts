@@ -1,4 +1,5 @@
 import { analyzeCurrent } from "./analyze";
+import { withResolvedIcom } from "./icom-ref";
 import { layerBaseName } from "./layer-export";
 import {
   childDiagramNode,
@@ -123,6 +124,7 @@ export function renderPlanningTemplate2(
   model: Idef0Model,
   options?: { date?: Date; proposal?: ProposalMeta }
 ): string {
+  model = withResolvedIcom(model);
   const meta = options?.proposal ?? model.proposal ?? {};
   const context = contextActivity(model);
   const { graphs, tasks, warnings } = collectGraphs(model);
@@ -278,6 +280,7 @@ export function planningTemplate2Files(
   model: Idef0Model,
   options?: { date?: Date; proposal?: ProposalMeta }
 ): [string, string][] {
+  model = withResolvedIcom(model);
   const markdown = renderPlanningTemplate2(model, options);
   const { pics } = collectGraphs(model);
   return [[PLANNING_TEMPLATE2_FILENAME, markdown], ...pics];

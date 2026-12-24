@@ -6,7 +6,9 @@ import {
   parentActivityId,
   parentDiagramNode,
 } from "./model";
-import type { Activity, IcomItem, IcomKind, Idef0Model } from "./types";
+import { canonicalizeModel, parseIcomCode, resolveItem, withResolvedIcom } from "./icom-ref";
+import { workbenchItemName } from "./icom-label";
+import { ICOM_SHORT, type Activity, type IcomItem, type IcomKind, type Idef0Model } from "./types";
 
 export const ICOM_KEYS: IcomKind[] = ["input", "control", "output", "mechanism"];
 export const ICOM_AUDIT_LABEL: Record<IcomKind, string> = {
@@ -41,6 +43,33 @@ function itemsOf(activity: Activity, kind: IcomKind): IcomItem[] {
 
 function same(a: IcomItem, b: IcomItem): boolean {
   return itemKey(a) === itemKey(b);
+}
+
+function parentMatch(
+  parent: Activity,
+  kind: IcomKind,
+  item: IcomItem,
+): IcomItem | undefined {
+  const named = itemsOf(parent, kind).find((candidate) => same(item, candidate));
+  if (named) return named;
+  const parsed = parseIcomCode(item.branch ?? "");
+  if (!parsed || parsed.kind !== kind) return undefined;
+  return itemsOf(parent, kind)[parsed.index];
+}
+
+function assignedFromParent(
+  parent: Activity,
+  nodes: Activity[],
+  kind: IcomKind,
+  parentItem: IcomItem,
+  index: number,
+): boolean {
+  const code = `${ICOM_SHORT[kind]}${index + 1}`;
+  return nodes.some((node) =>
+    itemsOf(node, kind).some(
+      (item) => same(item, parentItem) || item.branch?.trim() === code,
+    ),
+  );
 }
 
 export function analyzeDiagram(
@@ -100,15 +129,24 @@ export function analyzeDiagram(
   if (!black) {
     if (nodes.length < 2) warn("分解圖建議配置 2–7 個功能");
     ICOM_KEYS.forEach((kind, t) => {
-      itemsOf(parent, kind).forEach((v) => {
-        if (!ext[t].some((item) => same(v, item))) {
-          warn(`未分配 ${ICOM_AUDIT_LABEL[kind]} · ${v.name}`, kind, v, "child");
+      itemsOf(parent, kind).forEach((v, index) => {
+        if (!ext[t].some((item) => same(v, item)) && !assignedFromParent(parent, nodes, kind, v, index)) {
+          const noun = ICOM_AUDIT_LABEL[kind].replace(/^[ICOM]\s+/, "");
+          warn(
+            `未分配 ${ICOM_SHORT[kind]}${index + 1} ${noun} · ${workbenchItemName(v, kind)}`,
+            kind,
+            v,
+            "child",
+          );
         }
       });
       ext[t].forEach((v) => {
-        const match = itemsOf(parent, kind).find((item) => same(v, item));
-        if (!match) warn(`上層未列 ${ICOM_AUDIT_LABEL[kind]} · ${v.name}`, kind, v, "parent");
-        else if (match.type !== v.type) warn(`${v.name} 上下層型別不一致`);
+        const match = parentMatch(parent, kind, v);
+        if (!match && !v.local) {
+          warn(`上層未列 ${ICOM_AUDIT_LABEL[kind]} · ${v.name}`, kind, v, "parent");
+        } else if (match && match.type !== v.type) {
+          warn(`${v.name} 上下層型別不一致`);
+        }
       });
     });
   }
@@ -120,19 +158,21 @@ export function parentForDiagram(
   model: Idef0Model,
   node: string
 ): Activity | undefined {
-  if (node === "A-0") return contextActivity(model);
+  const resolved = withResolvedIcom(model);
+  if (node === "A-0") return contextActivity(resolved);
   const parentNode = parentDiagramNode(node);
   const parentId = parentActivityId(node);
   if (!parentNode || !parentId) return undefined;
-  return model.diagrams[parentNode]?.activities.find((activity) => activity.id === parentId);
+  return resolved.diagrams[parentNode]?.activities.find((activity) => activity.id === parentId);
 }
 
 export function analyzeCurrent(model: Idef0Model, node: string) {
-  const parent = parentForDiagram(model, node);
+  const resolved = withResolvedIcom(model);
+  const parent = parentForDiagram(resolved, node);
   const nodes =
     node === "A-0"
-      ? model.diagrams["A-0"]?.activities ?? []
-      : model.diagrams[node]?.activities ?? [];
+      ? resolved.diagrams["A-0"]?.activities ?? []
+      : resolved.diagrams[node]?.activities ?? [];
   if (!parent) return { links: [] as DiagramLink[], issues: [] as DiagramIssue[] };
   return analyzeDiagram(parent, nodes, node === "A-0");
 }
@@ -165,7 +205,8 @@ export function applyIssueFix(
   if (!issue.kind || !issue.item || !issue.to) return model;
   const targetId = issue.to === "parent" ? parentActivityId(node) : selectedId;
   if (!targetId) return model;
-  const found = findActivity(model, targetId);
+  const resolved = withResolvedIcom(model);
+  const found = findActivity(resolved, targetId);
   if (!found) return model;
   const field = `${issue.kind}s` as "inputs" | "controls" | "outputs" | "mechanisms";
   if (found.activity[field].some((item) => itemKey(item) === itemKey(issue.item!))) {
@@ -181,5 +222,38 @@ export function applyIssueFix(
   if (targetId === "A0" && next.diagrams["A-0"]?.activities[0]) {
     next.diagrams["A-0"].activities[0] = target.activity;
   }
-  return next;
+  return canonicalizeModel(next);
+}
+
+/** Keep a lower-layer flow on this diagram instead of promoting it upward. */
+export function markLocalOnly(
+  model: Idef0Model,
+  node: string,
+  issue: DiagramIssue,
+): Idef0Model {
+  if (!issue.kind || !issue.item || issue.to !== "parent" || node === "A-0") {
+    return model;
+  }
+  const next = structuredClone(model) as Idef0Model;
+  const diagram = next.diagrams[node];
+  if (!diagram) return model;
+  const targetName = issue.item.name.trim();
+  let marked = false;
+  for (const activity of diagram.activities) {
+    const field = `${issue.kind}s` as "inputs" | "controls" | "outputs" | "mechanisms";
+    activity[field] = activity[field].map((item) => {
+      const resolved = resolveItem(model, node, issue.kind!, item);
+      if (resolved.name.trim() !== targetName) return item;
+      marked = true;
+      const kept = { ...item, local: true };
+      delete kept.code;
+      delete kept.branch;
+      if (!kept.name) {
+        kept.name = resolved.name;
+        kept.type = item.type || resolved.type;
+      }
+      return kept;
+    });
+  }
+  return marked ? canonicalizeModel(next) : model;
 }

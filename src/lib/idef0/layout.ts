@@ -1,7 +1,16 @@
 import { parentForDiagram } from "./analyze";
+import {
+  assignBranchCodes,
+  assignTunnelCodes,
+  branchCodeFor,
+  branchLabel,
+  tunnelCodeFor,
+  tunnelLabel,
+} from "./icom-draw";
 import { boundaryIcomLabel, workbenchItemName } from "./icom-label";
+import { parseIcomCode, withResolvedIcom } from "./icom-ref";
 import { itemKey } from "./model";
-import type { Activity, Diagram, IcomItem, IcomKind, Idef0Model } from "./types";
+import { ICOM_SHORT, type Activity, type Diagram, type IcomItem, type IcomKind, type Idef0Model } from "./types";
 
 export type Point = { x: number; y: number };
 
@@ -31,6 +40,10 @@ export type LayoutArrow = {
   label?: string;
   labelAt?: Point;
   arrow?: boolean;
+  /** Branch trunks and splits stay solid, unlike ordinary mechanism dashes. */
+  solid?: boolean;
+  /** Free tunnel tail. Parentheses are drawn here; the label stays unwrapped. */
+  tunnel?: boolean;
 };
 
 export type DiagramLayout = {
@@ -164,7 +177,28 @@ function producedBy(activities: Activity[]): Map<string, Activity> {
   return map;
 }
 
+function parentOutputIndex(parentItems: IcomItem[], item: IcomItem): number {
+  const key = itemKey(item);
+  if (!key) return -1;
+  return parentItems.findIndex((parent) => itemKey(parent) === key);
+}
+
+function outputDiagramLabel(
+  activity: Activity,
+  index: number,
+  item: IcomItem,
+  parentItems: IcomItem[],
+): string {
+  if (parentOutputIndex(parentItems, item) >= 0) {
+    return boundaryIcomLabel("output", parentItems, item);
+  }
+  const name = workbenchItemName(item, "output");
+  const code = `${activity.id}.O${index + 1}`;
+  return name ? `${code} ${name}` : code;
+}
+
 export function layoutDiagram(model: Idef0Model, node: string): DiagramLayout {
+  model = withResolvedIcom(model);
   const diagram = model.diagrams[node];
   if (!diagram) {
     return {
@@ -366,7 +400,11 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
   const internalLabelWidth = Math.max(
     0,
     ...activities.flatMap((activity) =>
-      activity.outputs.map((item) => labelPixelWidth(workbenchItemName(item, "output"))),
+      activity.outputs.map((item, index) =>
+        labelPixelWidth(
+          outputDiagramLabel(activity, index, item, parent?.outputs ?? []),
+        ),
+      ),
     ),
   );
   const boundaryInputWidth = Math.max(
@@ -401,7 +439,12 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
   const stepX = boxW + channelGap;
   const stepY = 188;
   const width = left + (n - 1) * stepX + boxW + Math.max(340, boundaryOutputWidth + 72);
-  const height = top + (n - 1) * stepY + BOX_H + 110;
+  const hasBranch = activities.some((activity) =>
+    [...activity.inputs, ...activity.controls, ...activity.mechanisms].some((item) =>
+      Boolean(item.branch?.trim()),
+    ),
+  );
+  const height = top + (n - 1) * stepY + BOX_H + (hasBranch ? 196 : 110);
 
   const boxes: LayoutBox[] = activities.map((activity, index) => ({
     id: activity.id,
@@ -429,6 +472,50 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
   const outputPorts = assignSidePorts(boxes, bags, "outputs", "right");
   const controlPorts = assignSidePorts(boxes, bags, "controls", "top");
   const mechPorts = assignSidePorts(boxes, bags, "mechanisms", "bottom");
+  const tunnelCodes = assignTunnelCodes(diagram, diagram.node);
+  const branchCodes = assignBranchCodes(diagram);
+  const branched = {
+    input: branchedParentCodes(activities, "input"),
+    control: branchedParentCodes(activities, "control"),
+    mechanism: branchedParentCodes(activities, "mechanism"),
+  };
+
+  drawBranchedFlows({
+    kind: "input",
+    activities,
+    boxById,
+    ports: inputPorts,
+    parentItems: parent?.inputs ?? [],
+    parentCodes: branched.input,
+    branchCodes,
+    labels,
+    arrows,
+    rail: 36,
+  });
+  drawBranchedFlows({
+    kind: "control",
+    activities,
+    boxById,
+    ports: controlPorts,
+    parentItems: parent?.controls ?? [],
+    parentCodes: branched.control,
+    branchCodes,
+    labels,
+    arrows,
+    rail: 64,
+  });
+  drawBranchedFlows({
+    kind: "mechanism",
+    activities,
+    boxById,
+    ports: mechPorts,
+    parentItems: parent?.mechanisms ?? [],
+    parentCodes: branched.mechanism,
+    branchCodes,
+    labels,
+    arrows,
+    rail: Math.max(...boxes.map((box) => box.y + box.h)) + 86,
+  });
 
   for (const activity of activities) {
     const box = boxById.get(activity.id);
@@ -437,15 +524,19 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
     activity.inputs.forEach((item, index) => {
       const key = itemKey(item);
       if (!key || producers.has(key)) return;
+      if (usesBranchedParent("input", parent?.inputs ?? [], item, branched.input)) return;
       const port = inputPorts.get(`${activity.id}:${key}`);
       if (port == null) return;
+      const tunnel = item.local ? tunnelCodeFor(tunnelCodes, "input", item) : undefined;
       labels.push({
         id: `ext-in-${activity.id}-${index}`,
         kind: "input",
-        text: boundaryIcomLabel("input", parent?.inputs ?? [], item),
-        x: box.x - 44,
-        y: port + 4,
-        anchor: "end",
+        text: tunnel
+          ? tunnelLabel(tunnel, item, "input")
+          : boundaryIcomLabel("input", parent?.inputs ?? [], item),
+        x: tunnel ? box.x - 18 : box.x - 44,
+        y: tunnel ? port + 18 : port + 4,
+        anchor: tunnel ? "middle" : "end",
       });
       arrows.push({
         id: `ext-in-${key}-${activity.id}`,
@@ -454,14 +545,19 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
           { x: box.x - 36, y: port },
           { x: box.x, y: port },
         ],
+        tunnel: Boolean(tunnel),
       });
     });
 
     activity.outputs.forEach((item, index) => {
       const key = itemKey(item);
-      if (!key || consumed.has(key)) return;
+      const parentAssigned = parentOutputIndex(parent?.outputs ?? [], item) >= 0;
+      if (!key || (consumed.has(key) && !parentAssigned)) return;
       const port = outputPorts.get(`${activity.id}:${key}`);
       if (port == null) return;
+      const tunnel = item.local && !parentAssigned
+        ? tunnelCodeFor(tunnelCodes, "output", item)
+        : undefined;
       arrows.push({
         id: `ext-out-${key}-${activity.id}`,
         kind: "output",
@@ -469,26 +565,33 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
           { x: box.x + box.w, y: port },
           { x: box.x + box.w + 36, y: port },
         ],
+        tunnel: Boolean(tunnel),
       });
       labels.push({
         id: `ext-out-${activity.id}-${index}`,
         kind: "output",
-        text: boundaryIcomLabel("output", parent?.outputs ?? [], item),
-        x: box.x + box.w + 44,
-        y: port + 4,
-        anchor: "start",
+        text: tunnel
+          ? tunnelLabel(tunnel, item, "output")
+          : outputDiagramLabel(activity, index, item, parent?.outputs ?? []),
+        x: tunnel ? box.x + box.w + 18 : box.x + box.w + 44,
+        y: tunnel ? port + 18 : port + 4,
+        anchor: tunnel ? "middle" : "start",
       });
     });
 
     activity.controls.forEach((item, index) => {
       const key = itemKey(item);
       if (!key || producers.has(key)) return;
+      if (usesBranchedParent("control", parent?.controls ?? [], item, branched.control)) return;
       const port = controlPorts.get(`${activity.id}:${key}`);
       if (port == null) return;
+      const tunnel = item.local ? tunnelCodeFor(tunnelCodes, "control", item) : undefined;
       labels.push({
         id: `ext-ctrl-${activity.id}-${index}`,
         kind: "control",
-        text: boundaryIcomLabel("control", parent?.controls ?? [], item),
+        text: tunnel
+          ? tunnelLabel(tunnel, item, "control")
+          : boundaryIcomLabel("control", parent?.controls ?? [], item),
         x: port,
         y: box.y - 34,
         anchor: "middle",
@@ -500,19 +603,26 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
           { x: port, y: box.y - 26 },
           { x: port, y: box.y },
         ],
+        tunnel: Boolean(tunnel),
       });
     });
 
     activity.mechanisms.forEach((item, index) => {
       const key = itemKey(item);
       if (!key) return;
+      if (usesBranchedParent("mechanism", parent?.mechanisms ?? [], item, branched.mechanism)) {
+        return;
+      }
       const port = mechPorts.get(`${activity.id}:${key}`);
       if (port == null) return;
+      const tunnel = item.local ? tunnelCodeFor(tunnelCodes, "mechanism", item) : undefined;
       const labelY = box.y + box.h + 40;
       labels.push({
         id: `ext-mech-${activity.id}-${index}`,
         kind: "mechanism",
-        text: boundaryIcomLabel("mechanism", parent?.mechanisms ?? [], item),
+        text: tunnel
+          ? tunnelLabel(tunnel, item, "mechanism")
+          : boundaryIcomLabel("mechanism", parent?.mechanisms ?? [], item),
         x: port,
         y: labelY,
         anchor: "middle",
@@ -524,6 +634,7 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
           { x: port, y: labelY - 16 },
           { x: port, y: box.y + box.h },
         ],
+        tunnel: Boolean(tunnel),
       });
     });
   }
@@ -545,6 +656,8 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
         0,
         activity.outputs.findIndex((item) => itemKey(item) === key)
       );
+      const parentAssigned =
+        parentOutputIndex(parent?.outputs ?? [], output) >= 0;
       const channelX =
         producerBox.x + producerBox.w + Math.max(18, sideOverflow + 16) + siblingIndex * 14;
       arrows.push({
@@ -556,14 +669,16 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
         ],
         arrow: false,
       });
-      labels.push({
-        id: `int-label-${activity.id}-${key}`,
-        kind: "output",
-        text: workbenchItemName(output, "output"),
-        x: channelX + 8,
-        y: outPort - 8,
-        anchor: "start",
-      });
+      if (!parentAssigned) {
+        labels.push({
+          id: `int-label-${activity.id}-${key}`,
+          kind: "output",
+          text: outputDiagramLabel(activity, siblingIndex, output, parent?.outputs ?? []),
+          x: channelX + 8,
+          y: outPort - 8,
+          anchor: "start",
+        });
+      }
       consumers.forEach((consumer) => {
         const consumerBox = boxById.get(consumer.id);
         if (!consumerBox) return;
@@ -608,6 +723,251 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
     labels,
     arrows,
   };
+}
+
+function branchedParentCodes(activities: Activity[], kind: IcomKind): Set<string> {
+  const codes = new Set<string>();
+  for (const activity of activities) {
+    const items =
+      kind === "input"
+        ? activity.inputs
+        : kind === "control"
+          ? activity.controls
+          : activity.mechanisms;
+    for (const item of items) {
+      const branch = item.branch?.trim();
+      if (branch) codes.add(branch);
+    }
+  }
+  return codes;
+}
+
+function parentCodeForItem(
+  kind: IcomKind,
+  parentItems: IcomItem[],
+  item: IcomItem,
+): string | null {
+  const branch = item.branch?.trim();
+  if (branch) return branch;
+  const index = parentItems.findIndex((parent) => itemKey(parent) === itemKey(item));
+  return index < 0 ? null : `${ICOM_SHORT[kind]}${index + 1}`;
+}
+
+function usesBranchedParent(
+  kind: IcomKind,
+  parentItems: IcomItem[],
+  item: IcomItem,
+  branched: Set<string>,
+): boolean {
+  const code = parentCodeForItem(kind, parentItems, item);
+  return Boolean(code && branched.has(code));
+}
+
+function drawBranchedFlows(args: {
+  kind: IcomKind;
+  activities: Activity[];
+  boxById: Map<string, LayoutBox>;
+  ports: Map<string, number>;
+  parentItems: IcomItem[];
+  parentCodes: Set<string>;
+  branchCodes: Map<string, string>;
+  labels: LayoutLabel[];
+  arrows: LayoutArrow[];
+  rail: number;
+}) {
+  const {
+    kind,
+    activities,
+    boxById,
+    ports,
+    parentItems,
+    parentCodes,
+    branchCodes,
+    labels,
+    arrows,
+    rail,
+  } = args;
+  for (const parentCode of parentCodes) {
+    const parsed = parseIcomCode(parentCode);
+    const parentItem = parsed ? parentItems[parsed.index] : undefined;
+    const consumers = activities.flatMap((activity) => {
+      const items =
+        kind === "input"
+          ? activity.inputs
+          : kind === "control"
+            ? activity.controls
+            : activity.mechanisms;
+      return items.flatMap((item, index) => {
+        if (parentCodeForItem(kind, parentItems, item) !== parentCode) return [];
+        const key = itemKey(item);
+        const port = ports.get(`${activity.id}:${key}`);
+        const box = boxById.get(activity.id);
+        if (!key || port == null || !box) return [];
+        return [{ activity, item, index, port, box }];
+      });
+    });
+    if (consumers.length === 0) continue;
+
+    if (kind === "mechanism") {
+      const xs = consumers.map((consumer) => consumer.port);
+      const left = 12;
+      const right = Math.max(...xs);
+      arrows.push({
+        id: `branch-trunk-${parentCode}`,
+        kind,
+        points: [
+          { x: left, y: rail },
+          { x: right, y: rail },
+        ],
+        arrow: false,
+        solid: true,
+      });
+      labels.push({
+        id: `branch-parent-${parentCode}`,
+        kind,
+        text: parentItem
+          ? boundaryIcomLabel("mechanism", parentItems, parentItem)
+          : parentCode,
+        x: left + 8,
+        y: rail + 22,
+        anchor: "start",
+      });
+      for (const consumer of consumers) {
+        arrows.push({
+          id: `branch-${parentCode}-${consumer.activity.id}-${consumer.index}`,
+          kind,
+          points: [
+            { x: consumer.port, y: rail },
+            { x: consumer.port, y: consumer.box.y + consumer.box.h },
+          ],
+          solid: true,
+        });
+        const code = branchCodeFor(branchCodes, consumer.item);
+        labels.push({
+          id: `branch-label-${parentCode}-${consumer.activity.id}-${consumer.index}`,
+          kind,
+          text: code
+            ? branchLabel(code, consumer.item, kind)
+            : boundaryIcomLabel("mechanism", parentItems, consumer.item),
+          x: consumer.port + 8,
+          y: consumer.box.y + consumer.box.h + 18,
+          anchor: "start",
+        });
+      }
+      continue;
+    }
+
+    if (kind === "input") {
+      const ys = consumers.map((consumer) => consumer.port);
+      const top = Math.min(...ys);
+      const bottom = Math.max(...ys);
+      arrows.push({
+        id: `branch-trunk-${parentCode}`,
+        kind,
+        points: [
+          { x: 12, y: top },
+          { x: rail, y: top },
+        ],
+        arrow: false,
+        solid: true,
+      });
+      arrows.push({
+        id: `branch-rail-${parentCode}`,
+        kind,
+        points: [
+          { x: rail, y: top },
+          { x: rail, y: bottom },
+        ],
+        arrow: false,
+        solid: true,
+      });
+      labels.push({
+        id: `branch-parent-${parentCode}`,
+        kind,
+        text: parentItem ? boundaryIcomLabel("input", parentItems, parentItem) : parentCode,
+        x: rail - 10,
+        y: top - 12,
+        anchor: "end",
+      });
+      for (const consumer of consumers) {
+        arrows.push({
+          id: `branch-${parentCode}-${consumer.activity.id}-${consumer.index}`,
+          kind,
+          points: [
+            { x: rail, y: consumer.port },
+            { x: consumer.box.x, y: consumer.port },
+          ],
+          solid: true,
+        });
+        const code = branchCodeFor(branchCodes, consumer.item);
+        labels.push({
+          id: `branch-label-${parentCode}-${consumer.activity.id}-${consumer.index}`,
+          kind,
+          text: code
+            ? branchLabel(code, consumer.item, kind)
+            : boundaryIcomLabel("input", parentItems, consumer.item),
+          x: consumer.box.x - 12,
+          y: consumer.port - 8,
+          anchor: "end",
+        });
+      }
+      continue;
+    }
+
+    const xs = consumers.map((consumer) => consumer.port);
+    const left = Math.min(...xs);
+    const right = Math.max(...xs);
+    arrows.push({
+      id: `branch-trunk-${parentCode}`,
+      kind,
+      points: [
+        { x: left, y: 12 },
+        { x: left, y: rail },
+      ],
+      arrow: false,
+      solid: true,
+    });
+    arrows.push({
+      id: `branch-rail-${parentCode}`,
+      kind,
+      points: [
+        { x: left, y: rail },
+        { x: right, y: rail },
+      ],
+      arrow: false,
+      solid: true,
+    });
+    labels.push({
+      id: `branch-parent-${parentCode}`,
+      kind,
+      text: parentItem ? boundaryIcomLabel("control", parentItems, parentItem) : parentCode,
+      x: left,
+      y: rail - 12,
+      anchor: "start",
+    });
+    for (const consumer of consumers) {
+      arrows.push({
+        id: `branch-${parentCode}-${consumer.activity.id}-${consumer.index}`,
+        kind,
+        points: [
+          { x: consumer.port, y: rail },
+          { x: consumer.port, y: consumer.box.y },
+        ],
+        solid: true,
+      });
+      const code = branchCodeFor(branchCodes, consumer.item);
+      labels.push({
+        id: `branch-label-${parentCode}-${consumer.activity.id}-${consumer.index}`,
+        kind,
+        text: code
+          ? branchLabel(code, consumer.item, kind)
+          : boundaryIcomLabel("control", parentItems, consumer.item),
+        x: consumer.port + 8,
+        y: consumer.box.y - 10,
+        anchor: "start",
+      });
+    }
+  }
 }
 
 function assignSidePorts(

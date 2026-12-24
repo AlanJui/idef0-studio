@@ -6,6 +6,7 @@ import {
   parentDiagramNode,
   uniqueItems,
 } from "./model";
+import { withResolvedIcom } from "./icom-ref";
 import type {
   Activity,
   IcomItem,
@@ -15,6 +16,11 @@ import type {
 
 function namesOf(items: IcomItem[]): Set<string> {
   return collectNames(items);
+}
+
+/** Local-only flows stay on this diagram and are not part of the parent boundary. */
+function parentBoundaryItems(items: IcomItem[]): IcomItem[] {
+  return items.filter((item) => !item.local);
 }
 
 function missing(from: Set<string>, against: Set<string>): string[] {
@@ -113,10 +119,10 @@ export function verifyDiagramPair(
   }
 
   const derived = deriveBoundary(children);
-  compareKind("Input（輸入）", parent.inputs, derived.inputs, issues);
-  compareKind("Output（輸出）", parent.outputs, derived.outputs, issues);
-  compareKind("Control（控制）", parent.controls, derived.controls, issues);
-  compareKind("Mechanism（機制）", parent.mechanisms, derived.mechanisms, issues);
+  compareKind("Input（輸入）", parent.inputs, parentBoundaryItems(derived.inputs), issues);
+  compareKind("Output（輸出）", parent.outputs, parentBoundaryItems(derived.outputs), issues);
+  compareKind("Control（控制）", parent.controls, parentBoundaryItems(derived.controls), issues);
+  compareKind("Mechanism（機制）", parent.mechanisms, parentBoundaryItems(derived.mechanisms), issues);
 
   const produced = derived.produced;
   const parentInputs = namesOf(parent.inputs);
@@ -126,7 +132,7 @@ export function verifyDiagramPair(
   for (const child of children) {
     for (const input of child.inputs) {
       const key = itemKey(input);
-      if (!key) continue;
+      if (!key || input.local) continue;
       if (!produced.has(key) && !parentInputs.has(key)) {
         issues.push({
           severity: "error",
@@ -137,7 +143,7 @@ export function verifyDiagramPair(
     }
     for (const control of child.controls) {
       const key = itemKey(control);
-      if (!key) continue;
+      if (!key || control.local) continue;
       if (!produced.has(key) && !parentControls.has(key) && !parentInputs.has(key)) {
         issues.push({
           severity: "warning",
@@ -148,7 +154,7 @@ export function verifyDiagramPair(
     }
     for (const output of child.outputs) {
       const key = itemKey(output);
-      if (!key) continue;
+      if (!key || output.local) continue;
       const consumedInternally = children.some(
         (other) =>
           other.id !== child.id &&
@@ -175,6 +181,7 @@ export function verifyDiagramPair(
 }
 
 export function verifyModel(model: Idef0Model): VerifyIssue[] {
+  model = withResolvedIcom(model);
   const issues: VerifyIssue[] = [];
   const context = contextActivity(model);
   if (!context) {
@@ -221,6 +228,7 @@ export function verifyCurrent(
   model: Idef0Model,
   node: string
 ): VerifyIssue[] {
+  model = withResolvedIcom(model);
   if (node === "A-0") {
     const context = contextActivity(model);
     const children = model.diagrams.A0?.activities;

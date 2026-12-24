@@ -1,4 +1,5 @@
 import { analyzeCurrent, type DiagramLink } from "./analyze";
+import { withResolvedIcom } from "./icom-ref";
 import {
   childDiagramNode,
   contextActivity,
@@ -65,6 +66,7 @@ function parentActivity(model: Idef0Model, node: string): Activity | undefined {
 }
 
 export function renderPlanningTemplate2Svg(model: Idef0Model, node: string): string {
+  model = withResolvedIcom(model);
   const diagram = model.diagrams[node];
   const parentNode = parentActivity(model, node);
   if (!diagram || !parentNode || diagram.activities.length === 0) return "";

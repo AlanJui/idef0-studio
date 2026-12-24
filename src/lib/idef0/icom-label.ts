@@ -7,7 +7,6 @@ export function workbenchItemName(item: IcomItem, kind?: IcomKind): string {
   const type = item.type.trim();
   if (!name) return type;
   if (!type || type === name) return name;
-  if (kind === "mechanism") return `${name} ${type}`;
   return `${name} (${type})`;
 }
 
@@ -17,6 +16,12 @@ export function icomCode(
   item: IcomItem,
 ): string {
   const letter = ICOM_SHORT[kind];
+  if (item.code?.trim()) {
+    const coded = parentItems.findIndex(
+      (_, index) => `${letter}${index + 1}` === item.code?.trim(),
+    );
+    if (coded >= 0) return item.code.trim();
+  }
   const index = parentItems.findIndex((other) => itemKey(other) === itemKey(item));
   return index < 0 ? `${letter}?` : `${letter}${index + 1}`;
 }

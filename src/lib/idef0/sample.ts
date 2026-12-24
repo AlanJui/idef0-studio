@@ -1,80 +1,216 @@
-import { parseImportedYaml, parseProjectTree } from "./yaml";
+import { parseProjectTree } from "./yaml";
 import { projectToModel } from "./model";
 import type { Idef0Model } from "./types";
 
-export const SAMPLE_A_MINUS_0_YAML = `name: 閩音詩詞MV産生器
+export const SAMPLE_MV_YAML = `name: 閩音詩詞MV産生器
 description: 依據Excel之【漢字注音】工作表，製作：帶有語音誦讀+漢字標音字幕之閩音詩詞 MV 影片。
-inputs: [
-  { name: 漢字注音工作表, type: Excel檔案 },
-]
-outputs: [
-  { name: 閩音詩詞MV影片, type: .mp4檔案 }
-]
-controls: []
-mechanisms: [
-  { name: 操作介面, type: 網頁介面 },
-  { name: 影片合成器, type: 影片合成器 },
-  # App: 閩音 (https://minnan-voice.apps.grok.bot/)
-  { name: 語音合成器, type: TTS語音合成器 },
-  # App: 標音字幕圖 (https://piau-cards.apps.grok.bot/)
-  { name: 字幕合成器, type: 字幕合成器 }
-]
-`;
-
-export const SAMPLE_A0_YAML = `diagram: 閩音詩詞MV産生器
-process:
+note: "- 語音合成器：閩音 App（https://minnan-voice.apps.grok.bot/）使用 TTS API 將漢字成合語音"
+inputs:
+  - name: 詩詞漢字文檔
+    type: "11"
+outputs:
+  - name: 閩音詩詞MV影片
+    type: "2"
+controls:
+  - name: 漢字標音轉換指引
+    type: "3"
+mechanisms:
+  - name: 漢字標音工具
+    type: "5"
+  - name: 影片合成器
+    type: "5"
+  - name: 語音合成器
+    type: "5"
+  - name: 字幕合成器
+    type: "5"
+types:
   - id: 1
+    name: .xls檔案
+  - id: 2
+    name: .mp4檔案
+  - id: 3
+    name: 作業指導書
+  - id: 4
+    name: 操作介面
+  - id: 5
+    name: App
+  - id: 6
+    name: .html 檔案
+  - id: 7
+    name: .wav檔案
+  - id: 8
+    name: .srt檔案
+  - id: 9
+    name: .csv檔案
+  - id: 10
+    name: .png檔案
+  - id: 11
+    name: .txt檔案
+  - id: 12
+    name: Grok Bot
+process:
+  - id: A1
     name: 製作漢字標音網頁
     description: 依據Excel之【漢字注音】工作表，製作漢字標音網頁。
-    inputs: [
-      { name: 漢字注音工作表, type: Excel檔案 },
-    ]
-    outputs: [
-      { name: 漢字標音網頁, type: HTML檔案 }
-    ]
-    controls: []
-    mechanisms: []
-  - id: 2
+    note: |-
+      Piau-Im 專案：
+      - a100.py
+      - a200.py
+      - a300.py
+      - a400.py
+      - c200.py
+      - b000.py
+    inputs:
+      - I1
+    outputs:
+      - name: 漢字標音網頁
+        type: "6"
+    controls:
+      - C1
+    mechanisms:
+      - M1
+    process:
+      - id: A11
+        name: 標注漢字讀音
+        description: ""
+        note: ""
+        inputs:
+          - I1
+        outputs:
+          - name: 【漢字注音】工作表
+            type: "1"
+        controls:
+          - C1
+        mechanisms:
+          - name: a100.py
+            type: "5"
+            branch: M1
+        process: []
+      - id: A12
+        name: 校訂漢字讀音
+        description: ""
+        note: ""
+        inputs:
+          - A11.O1
+        outputs:
+          - name: 已校對【漢字注音】工作表
+            type: "1"
+        controls:
+          - C1
+        mechanisms:
+          - name: a300.py
+            type: "5"
+            branch: M1
+        process: []
+      - id: A13
+        name: 製作標音網頁
+        description: ""
+        note: ""
+        inputs:
+          - A12.O1
+        outputs:
+          - O1
+        controls:
+          - C1
+        mechanisms:
+          - name: a400.py
+            type: "5"
+            branch: M1
+          - name: c200.py
+            type: "5"
+            branch: M1
+        process: []
+  - id: A2
     name: 製作閩南話誦讀語音
-    description: 依據【漢字標音網頁】檔案工，産出閩南話誦讀語音檔案。
-    inputs: [
-      { name: 漢字標音網頁, type: HTML檔案 },
-    ]
-    outputs: [
-      { name: 閩音誦讀語音, type: .wav檔案 },
-      { name: 閩音誦讀字幕, type: .srt檔案 },
-      { name: 字幕合成清單, type: .csv檔案 }
-    ]
-    controls: []
-    mechanisms: []
-  - id: 3
+    description: 依據【漢字標音網頁】檔案，產出閩南話誦讀語音檔案。
+    note: ""
+    inputs:
+      - A1.O1
+    outputs:
+      - name: 閩音誦讀語音
+        type: "7"
+      - name: 閩音誦讀字幕
+        type: "8"
+      - name: 字幕合成清單
+        type: "9"
+    controls:
+      - C1
+    mechanisms:
+      - M3
+      - M4
+    process:
+      - id: A21
+        name: 製作合成清單
+        description: ""
+        note: "App: 閩音（https://minnan-voice.apps.grok.bot/）"
+        inputs:
+          - I1
+        outputs:
+          - name: 漢字音節【合成清單】
+            type: ""
+        controls:
+          - C1
+        mechanisms:
+          - M1
+        process: []
+      - id: A22
+        name: 製作閩語誦讀語音
+        description: ""
+        note: "App: 閩音（https://minnan-voice.apps.grok.bot/）"
+        inputs:
+          - A21.O1
+        outputs:
+          - O1
+          - O3
+        controls: []
+        mechanisms:
+          - M1
+        process: []
+      - id: A23
+        name: 製作漢字標音字幕
+        description: ""
+        note: ""
+        inputs:
+          - A21.O1
+        outputs:
+          - O2
+        controls:
+          - C1
+        mechanisms:
+          - M2
+        process: []
+  - id: A3
     name: 製作圖形化漢字標音字幕
-    description: 依據【漢字標音網頁】檔案工，産出閩音詩詞MV檔案。
-    inputs: [
-      { name: 漢字標音網頁, type: HTML檔案 },
-      { name: 閩音誦讀字幕, type: .srt檔案 },
-      { name: 字幕合成清單, type: .csv檔案 }
-    ]
-    outputs: [
-      { name: 閩音詩詞MV, type: .mp4檔案 }
-    ]
-    controls: []
-    mechanisms: []
-  - id: 4
+    description: 依據【漢字標音網頁】檔案，產出閩音詩詞MV檔案。
+    note: 目前【字幕合成清單 | .csv檔案】用途定位，尚未明確。
+    inputs:
+      - A2.O3
+      - A2.O2
+      - A1.O1
+    outputs:
+      - name: 圖形化漢字標音字幕
+        type: "10"
+    controls:
+      - C1
+    mechanisms:
+      - name: 漢字標音字幕輔助工具
+        type: "12"
+        local: true
+    process: []
+  - id: A4
     name: 製作閩音詩詞MV影片
-    description: 依據【閩音誦讀語音】與【閩音詩詞MV】檔案工，産出閩音詩詞MV影片。
-    inputs: [
-      { name: 閩音誦讀語音, type: .wav檔案 },
-      { name: 閩音詩詞MV, type: .mp4檔案 }
-    ]
-    outputs: [
-      { name: 閩音詩詞MV影片, type: .mp4檔案 }
-    ]
+    description: 依據【閩音誦讀語音】與【閩音詩詞MV】檔案，產出閩音詩詞MV影片。
+    note: ""
+    inputs:
+      - A3.O1
+      - A2.O1
+    outputs:
+      - O1
     controls: []
-    mechanisms: [
-      { name: 操作介面, type: 網頁介面 }
-    ]
-`;
+    mechanisms:
+      - M2
+    process: []
+`
 
 export const SAMPLE_ORDER_YAML = `name: 客戶訂單履行系統
 description: 分析客戶訂單履行功能與跨層 ICOM 追蹤。
@@ -241,10 +377,7 @@ process:
 `;
 
 export function loadSampleModel(): Idef0Model {
-  return parseImportedYaml([
-    { name: "a-0.yaml", text: SAMPLE_A_MINUS_0_YAML },
-    { name: "a0.yaml", text: SAMPLE_A0_YAML },
-  ]);
+  return projectToModel(parseProjectTree(SAMPLE_MV_YAML));
 }
 
 export function loadOrderSampleModel(): Idef0Model {

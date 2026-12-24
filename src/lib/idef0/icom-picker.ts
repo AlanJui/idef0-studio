@@ -1,5 +1,10 @@
 import { parentForDiagram } from "./analyze";
 import { boundaryIcomLabel, workbenchItemName } from "./icom-label";
+import {
+  internalOutputCode,
+  isInternalOutputCode,
+  withResolvedIcom,
+} from "./icom-ref";
 import { parentDiagramNode } from "./model";
 import { ICOM_SHORT, type IcomItem, type IcomKind, type Idef0Model } from "./types";
 
@@ -40,22 +45,57 @@ export function boundaryItemsForDiagram(
   return itemsOf(parent, kind).filter((item) => item.name.trim());
 }
 
-/** Numbered boundary flows on this diagram and each ancestor diagram. */
+function boundaryGroup(diagram: string): string {
+  if (diagram === "A-0") return "A-0";
+  return parentDiagramNode(diagram) ?? diagram;
+}
+
+/** Numbered flows: same-layer outputs on this diagram, then parent boundary ICOM. */
 export function icomPickerOptions(
   model: Idef0Model,
   node: string,
   kind: IcomKind,
+  excludeActivityId?: string,
 ): IcomPickerOption[] {
+  const resolved = withResolvedIcom(model);
   const options: IcomPickerOption[] = [];
+
+  if (node !== "A-0" && (kind === "input" || kind === "control")) {
+    const diagram = resolved.diagrams[node];
+    const parentOutputs = boundaryItemsForDiagram(resolved, node, "output");
+    for (const activity of diagram?.activities ?? []) {
+      if (activity.id === excludeActivityId) continue;
+      activity.outputs.forEach((item, index) => {
+        if (!item.name.trim()) return;
+        if (parentOutputs.some((parent) => parent.name.trim() === item.name.trim())) {
+          return;
+        }
+        const code = internalOutputCode(activity.id, index);
+        const name = workbenchItemName(item, "output");
+        options.push({
+          diagram: node,
+          code,
+          label: name ? `${code} ${name}` : code,
+          item: { name: item.name, type: item.type },
+        });
+      });
+    }
+  }
+
+  const seen = new Set(options.map((option) => `${option.diagram}:${option.code}:${option.label}`));
   for (const diagram of diagramAndAncestors(node)) {
-    const items = boundaryItemsForDiagram(model, diagram, kind);
+    const items = boundaryItemsForDiagram(resolved, diagram, kind);
     items.forEach((item, index) => {
-      options.push({
-        diagram,
+      const option = {
+        diagram: boundaryGroup(diagram),
         code: `${ICOM_SHORT[kind]}${index + 1}`,
         label: boundaryIcomLabel(kind, items, item),
         item,
-      });
+      };
+      const key = `${option.diagram}:${option.code}:${option.label}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      options.push(option);
     });
   }
   return options;
@@ -75,7 +115,12 @@ function resolveLine(
 
   const letter = ICOM_SHORT[kind];
   const coded = line.match(new RegExp(`^${letter}\\d+\\s+(.+)$`));
-  const body = coded?.[1]?.trim() || line;
+  const internal = line.match(/^(A\d+\.O\d+)(?:\s+(.+))?$/);
+  const body = coded?.[1]?.trim() || internal?.[2]?.trim() || line;
+  if (internal && isInternalOutputCode(internal[1]!)) {
+    const matched = options.find((option) => option.code === internal[1]);
+    if (matched) return { name: matched.item.name, type: matched.item.type };
+  }
   const named = options.find(
     (option) =>
       option.label === body ||

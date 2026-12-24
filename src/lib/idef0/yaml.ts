@@ -9,6 +9,7 @@ import {
   projectToModel,
   type ProjectNode,
 } from "./model";
+import { canonicalizeModel, isFlowCode } from "./icom-ref";
 import type {
   Activity,
   Diagram,
@@ -17,7 +18,13 @@ import type {
   ProposalMeta,
 } from "./types";
 
-type RawItem = { name?: unknown; type?: unknown } | string;
+type RawItem = {
+  name?: unknown;
+  type?: unknown;
+  code?: unknown;
+  local?: unknown;
+  branch?: unknown;
+} | string;
 
 type RawActivity = {
   id?: unknown;
@@ -30,6 +37,7 @@ type RawActivity = {
   mechanisms?: RawItem[];
   process?: RawActivity[];
   proposal?: Record<string, unknown>;
+  types?: unknown;
 };
 
 const PLAN_KEYS: (keyof ProposalMeta)[] = [
@@ -47,11 +55,23 @@ function asItems(raw: RawItem[] | undefined): IcomItem[] {
   if (!Array.isArray(raw)) return [];
   return normalizeItems(
     raw.map((item) => {
-      if (typeof item === "string") return { name: item, type: "" };
-      return {
+      if (typeof item === "string") {
+        const text = item.trim();
+        if (isFlowCode(text)) return { name: "", type: "", code: text };
+        return { name: text, type: "" };
+      }
+      const code = String(item?.code ?? "").trim();
+      const branch = String(item?.branch ?? "").trim();
+      if (code && !branch) return { name: "", type: "", code };
+      const parsed: { name: string; type: string; local?: boolean; branch?: string } = {
         name: String(item?.name ?? ""),
-        type: String(item?.type ?? ""),
+        type: item?.type === undefined || item?.type === null ? "" : String(item.type),
       };
+      if (item && typeof item === "object" && "local" in item && item.local) {
+        parsed.local = true;
+      }
+      if (branch) parsed.branch = branch;
+      return parsed;
     })
   );
 }
@@ -139,6 +159,9 @@ export function normalizeProjectNode(raw: RawActivity, depth = 0): ProjectNode {
     mechanisms: asItems(raw.mechanisms),
     process,
   };
+  if (raw.id !== undefined && raw.id !== null && String(raw.id).trim()) {
+    node.id = String(raw.id).trim();
+  }
   if (depth === 0) {
     const proposal = asProposal(raw.proposal);
     if (proposal) node.proposal = proposal;
@@ -146,8 +169,23 @@ export function normalizeProjectNode(raw: RawActivity, depth = 0): ProjectNode {
   return node;
 }
 
+function asTypes(raw: unknown): NonNullable<ProjectNode["types"]> {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((entry) => {
+    if (!entry || typeof entry !== "object") return [];
+    const item = entry as { id?: unknown; name?: unknown };
+    const id = String(item.id ?? "").trim();
+    const name = String(item.name ?? "").trim();
+    if (!id || !name) return [];
+    return [{ id, name }];
+  });
+}
+
 export function parseProjectTree(text: string): ProjectNode {
-  return normalizeProjectNode(parseYamlDocument(text) as RawActivity);
+  const data = parseYamlDocument(text) as RawActivity;
+  const node = normalizeProjectNode(data);
+  node.types = asTypes(data.types);
+  return node;
 }
 
 export function parseAMinus0Yaml(text: string): {
@@ -240,13 +278,13 @@ export function parseCombinedModel(text: string): Idef0Model {
   if (!diagrams["A-0"]) {
     throw new Error("完整模型缺少 A-0 黑箱。");
   }
-  return {
+  return canonicalizeModel({
     systemName: String(data.systemName ?? data.system_name ?? diagrams["A-0"].title),
     description: String(data.description ?? ""),
     note: String(data.note ?? diagrams["A-0"].activities[0]?.note ?? ""),
     proposal: asProposal(data.proposal as Record<string, unknown> | undefined),
     diagrams,
-  };
+  });
 }
 
 export function parseImportedYaml(files: { name: string; text: string }[]): Idef0Model {
@@ -328,16 +366,23 @@ export function parseImportedYaml(files: { name: string; text: string }[]): Idef
     if (a0) model.diagrams["A-0"].title = a0.title;
   }
 
-  return model;
+  return canonicalizeModel(model);
+}
+
+function dumpItem(item: IcomItem): string {
+  if (item.branch?.trim()) {
+    return `{ name: ${yamlScalar(item.name)}, type: ${yamlScalar(item.type)}, branch: ${yamlScalar(item.branch.trim())} }`;
+  }
+  if (item.code?.trim()) return yamlScalar(item.code.trim());
+  const local = item.local ? ", local: true" : "";
+  return `{ name: ${yamlScalar(item.name)}, type: ${yamlScalar(item.type)}${local} }`;
 }
 
 function dumpItems(items: IcomItem[], indent: string): string {
   if (items.length === 0) return "[]";
   const lines = ["["];
   for (const item of items) {
-    lines.push(
-      `${indent}  { name: ${yamlScalar(item.name)}, type: ${yamlScalar(item.type)} },`
-    );
+    lines.push(`${indent}  ${dumpItem(item)},`);
   }
   lines.push(`${indent}]`);
   return lines.join("\n");
@@ -352,6 +397,8 @@ function yamlScalar(value: string): string {
 }
 
 export function dumpAMinus0Yaml(model: Idef0Model): string {
+  const canonical = canonicalizeModel(model);
+  model = canonical;
   const activity = model.diagrams["A-0"]?.activities[0];
   if (!activity) throw new Error("模型缺少 A-0。");
   const lines = [
@@ -379,6 +426,7 @@ export function dumpAMinus0Yaml(model: Idef0Model): string {
 }
 
 export function dumpDecompositionYaml(model: Idef0Model, node: string): string {
+  model = canonicalizeModel(model);
   const diagram = model.diagrams[node];
   if (!diagram) throw new Error(`模型缺少 ${node}。`);
   const lines = [`diagram: ${yamlScalar(diagram.title || model.systemName)}`, "process:"];
@@ -403,15 +451,14 @@ function indentDump(items: IcomItem[], indentSize: number): string {
   if (items.length === 0) return "[]";
   const lines = ["["];
   for (const item of items) {
-    lines.push(
-      `${pad}  { name: ${yamlScalar(item.name)}, type: ${yamlScalar(item.type)} },`
-    );
+    lines.push(`${pad}  ${dumpItem(item)},`);
   }
   lines.push(`${pad}]`);
   return lines.join("\n");
 }
 
 export function dumpCombinedYaml(model: Idef0Model): string {
+  model = canonicalizeModel(model);
   const lines = [
     `systemName: ${yamlScalar(model.systemName)}`,
     `description: ${yamlScalar(model.description)}`,
@@ -441,25 +488,66 @@ export function dumpCombinedYaml(model: Idef0Model): string {
   return lines.join("\n");
 }
 
+function serializeProjectItems(items: IcomItem[]): unknown[] {
+  return items.map((item) => {
+    if (item.branch?.trim()) {
+      return { name: item.name, type: item.type, branch: item.branch.trim() };
+    }
+    if (item.code?.trim()) return item.code.trim();
+    const payload: { name: string; type: string; local?: boolean } = {
+      name: item.name,
+      type: item.type,
+    };
+    if (item.local) payload.local = true;
+    return payload;
+  });
+}
+
+function serializeProjectNode(node: ReturnType<typeof modelToProject>): Record<string, unknown> {
+  const payload: Record<string, unknown> = {};
+  if (node.id) payload.id = node.id;
+  payload.name = node.name;
+  payload.description = node.description;
+  payload.note = node.note;
+  payload.inputs = serializeProjectItems(node.inputs);
+  payload.outputs = serializeProjectItems(node.outputs);
+  payload.controls = serializeProjectItems(node.controls);
+  payload.mechanisms = serializeProjectItems(node.mechanisms);
+  if (node.types) {
+    payload.types = node.types.map((entry) => ({
+      id: Number.isInteger(Number(entry.id)) ? Number(entry.id) : entry.id,
+      name: entry.name,
+    }));
+  }
+  payload.process = node.process.map((child) => serializeProjectNode(child));
+  if (node.proposal && Object.keys(node.proposal).length) {
+    payload.proposal = node.proposal;
+  }
+  return payload;
+}
+
 export function dumpProjectYaml(model: Idef0Model): string {
-  return stringifyYaml(modelToProject(model), { lineWidth: 0 });
+  return stringifyYaml(serializeProjectNode(modelToProject(canonicalizeModel(model))), {
+    lineWidth: 0,
+  });
 }
 
 export function dumpLayerYaml(model: Idef0Model, node: string): string {
-  if (node === "A-0") return dumpAMinus0Yaml(model);
-  const diagram = model.diagrams[node];
+  const canonical = canonicalizeModel(model);
+  if (node === "A-0") return dumpAMinus0Yaml(canonical);
+  const diagram = canonical.diagrams[node];
   if (!diagram) throw new Error(`模型缺少 ${node}。`);
   const payload = {
-    diagram: diagram.title || model.systemName,
+    diagram: diagram.title || canonical.systemName,
     process: diagram.activities.map((activity) => ({
       id: activity.number,
       name: activity.name,
       description: activity.description,
       note: activity.note ?? "",
-      inputs: activity.inputs,
-      outputs: activity.outputs,
-      controls: activity.controls,
-      mechanisms: activity.mechanisms,
+      inputs: serializeProjectItems(activity.inputs),
+      outputs: serializeProjectItems(activity.outputs),
+      controls: serializeProjectItems(activity.controls),
+      mechanisms: serializeProjectItems(activity.mechanisms),
     })),
   };
   return stringifyYaml(payload, { lineWidth: 0 });

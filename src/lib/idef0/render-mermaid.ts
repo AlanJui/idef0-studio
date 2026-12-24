@@ -1,3 +1,4 @@
+import { withResolvedIcom } from "./icom-ref";
 import { itemKey, itemLabel } from "./model";
 import { deriveBoundary } from "./verify";
 import {
@@ -287,6 +288,7 @@ export function renderDiagramMermaid(
   node: string,
   direction?: MermaidDirection
 ): string {
+  model = withResolvedIcom(model);
   const diagram = model.diagrams[node];
   const dir = direction ?? defaultMermaidDirection(node, diagram?.activities.length ?? 0);
   if (!diagram) return "flowchart TB\n";
