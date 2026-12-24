@@ -62,10 +62,14 @@ export function icomPickerOptions(
 
   if (node !== "A-0" && (kind === "input" || kind === "control")) {
     const diagram = resolved.diagrams[node];
+    const parentOutputs = boundaryItemsForDiagram(resolved, node, "output");
     for (const activity of diagram?.activities ?? []) {
       if (activity.id === excludeActivityId) continue;
       activity.outputs.forEach((item, index) => {
         if (!item.name.trim()) return;
+        if (parentOutputs.some((parent) => parent.name.trim() === item.name.trim())) {
+          return;
+        }
         const code = internalOutputCode(activity.id, index);
         const name = workbenchItemName(item, "output");
         options.push({

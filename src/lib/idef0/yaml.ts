@@ -18,7 +18,7 @@ import type {
   ProposalMeta,
 } from "./types";
 
-type RawItem = { name?: unknown; type?: unknown; code?: unknown } | string;
+type RawItem = { name?: unknown; type?: unknown; code?: unknown; local?: unknown } | string;
 
 type RawActivity = {
   id?: unknown;
@@ -56,10 +56,14 @@ function asItems(raw: RawItem[] | undefined): IcomItem[] {
       }
       const code = String(item?.code ?? "").trim();
       if (code) return { name: "", type: "", code };
-      return {
+      const parsed: { name: string; type: string; local?: boolean } = {
         name: String(item?.name ?? ""),
         type: item?.type === undefined || item?.type === null ? "" : String(item.type),
       };
+      if (item && typeof item === "object" && "local" in item && item.local) {
+        parsed.local = true;
+      }
+      return parsed;
     })
   );
 }
@@ -359,7 +363,8 @@ export function parseImportedYaml(files: { name: string; text: string }[]): Idef
 
 function dumpItem(item: IcomItem): string {
   if (item.code?.trim()) return yamlScalar(item.code.trim());
-  return `{ name: ${yamlScalar(item.name)}, type: ${yamlScalar(item.type)} }`;
+  const local = item.local ? ", local: true" : "";
+  return `{ name: ${yamlScalar(item.name)}, type: ${yamlScalar(item.type)}${local} }`;
 }
 
 function dumpItems(items: IcomItem[], indent: string): string {
@@ -473,11 +478,15 @@ export function dumpCombinedYaml(model: Idef0Model): string {
 }
 
 function serializeProjectItems(items: IcomItem[]): unknown[] {
-  return items.map((item) =>
-    item.code?.trim()
-      ? item.code.trim()
-      : { name: item.name, type: item.type },
-  );
+  return items.map((item) => {
+    if (item.code?.trim()) return item.code.trim();
+    const payload: { name: string; type: string; local?: boolean } = {
+      name: item.name,
+      type: item.type,
+    };
+    if (item.local) payload.local = true;
+    return payload;
+  });
 }
 
 function serializeProjectNode(node: ReturnType<typeof modelToProject>): Record<string, unknown> {

@@ -11,33 +11,94 @@ export function layerBaseName(node: string): string {
   return node.toLowerCase();
 }
 
-export function layerInterfaceMarkdown(model: Idef0Model, node: string): string {
-  const diagram = model.diagrams[node];
+export type InterfaceFlowRow = {
+  source: string;
+  name: string;
+  type: string;
+  target: string;
+  kind: string;
+};
+
+export type InterfaceActivityRow = {
+  id: string;
+  name: string;
+  inputs: string[];
+  controls: string[];
+  outputs: string[];
+  mechanisms: string[];
+};
+
+export type LayerInterfaceView = {
+  title: string;
+  activities: InterfaceActivityRow[];
+  flows: InterfaceFlowRow[];
+  mechanisms: string[];
+  issues: string[];
+};
+
+function itemText(item: { name: string; type: string }): string {
+  const name = item.name.trim();
+  const type = item.type.trim();
+  if (name && type) return `${name} (${type})`;
+  return name || type;
+}
+
+export function layerInterfaceView(model: Idef0Model, node: string): LayerInterfaceView {
+  const resolved = withResolvedIcom(model);
+  const diagram = resolved.diagrams[node];
   const parentName =
     node === "A-0"
-      ? model.systemName
-      : diagram?.title || model.systemName;
+      ? resolved.systemName
+      : diagram?.title || resolved.systemName;
   const { links, issues } = analyzeCurrent(model, node);
   const activities = diagram?.activities ?? [];
   const nid = (index: number) =>
     node === "A-0" ? "A0" : activities[index]?.id ?? `${node}${index + 1}`;
+  const mechanisms = [
+    ...new Set(
+      activities.flatMap((activity) =>
+        activity.mechanisms.map((item) => itemText(item)).filter(Boolean),
+      ),
+    ),
+  ];
+  return {
+    title: `${node} ${parentName}`,
+    activities: activities.map((activity) => ({
+      id: node === "A-0" ? "A0" : activity.id,
+      name: activity.name,
+      inputs: activity.inputs.map(itemText).filter(Boolean),
+      controls: activity.controls.map(itemText).filter(Boolean),
+      outputs: activity.outputs.map(itemText).filter(Boolean),
+      mechanisms: activity.mechanisms.map(itemText).filter(Boolean),
+    })),
+    flows: links.map((link) => ({
+      source: link.s == null ? "外部" : nid(link.s),
+      name: link.v.name,
+      type: link.v.type,
+      target: link.d == null ? "外部" : nid(link.d),
+      kind: ICOM_AUDIT_LABEL[ICOM_KEYS[link.t]!],
+    })),
+    mechanisms,
+    issues: issues.map((issue) => issue.msg),
+  };
+}
+
+export function layerInterfaceMarkdown(model: Idef0Model, node: string): string {
+  const view = layerInterfaceView(model, node);
   const lines = [
-    `# ${node} ${parentName}`,
+    `# ${view.title}`,
     "",
     "| 來源 | 介面 | 型別 | 接收端 | 類別 |",
     "|---|---|---|---|---|",
   ];
-  for (const link of links) {
-    const source = link.s == null ? "外部" : nid(link.s);
-    const target = link.d == null ? "外部" : nid(link.d);
-    const kind = ICOM_KEYS[link.t];
+  for (const row of view.flows) {
     lines.push(
-      `| ${[source, link.v.name, link.v.type, target, ICOM_AUDIT_LABEL[kind]]
+      `| ${[row.source, row.name, row.type, row.target, row.kind]
         .map((value) => String(value ?? "").replaceAll("|", "&#124;"))
         .join(" | ")} |`
     );
   }
-  lines.push("", "## 檢核", ...issues.map((issue) => `- ${issue.msg}`));
+  lines.push("", "## 檢核", ...view.issues.map((issue) => `- ${issue}`));
   return lines.join("\n");
 }
 

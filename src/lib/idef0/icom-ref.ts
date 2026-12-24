@@ -87,7 +87,9 @@ function parentActivity(
 }
 
 function namedItem(item: IcomItem): IcomItem {
-  return { name: item.name.trim(), type: item.type.trim() };
+  const next: IcomItem = { name: item.name.trim(), type: item.type.trim() };
+  if (item.local) next.local = true;
+  return next;
 }
 
 function resolveInternalOutput(
@@ -154,9 +156,11 @@ export function resolveActivity(
   const next = cloneActivity(activity);
   if (diagramNode === "A-0") return next;
   for (const kind of ICOM_KINDS) {
-    const resolved = itemsOf(next, kind).map((item) =>
-      resolveItem(model, diagramNode, kind, item),
-    );
+    const resolved = itemsOf(activity, kind).map((item) => {
+      const nextItem = resolveItem(model, diagramNode, kind, item);
+      if (item.local) nextItem.local = true;
+      return nextItem;
+    });
     Object.assign(next, setItems(next, kind, resolved));
   }
   return next;
@@ -231,7 +235,9 @@ function canonicalizeItem(
       if (internal) return { name: "", type: "", code: internal };
     }
   }
-  return namedItem(item.code ? resolved : item);
+  const kept = namedItem(item.code ? resolved : item);
+  if (item.local && !kept.code) kept.local = true;
+  return kept;
 }
 
 /** Keep same-layer consumers pointing at the same producer output after an edit. */

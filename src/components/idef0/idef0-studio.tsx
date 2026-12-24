@@ -5,6 +5,7 @@ import {
   analyzeCurrent,
   applyIssueFix,
   countDiagramIssues,
+  markLocalOnly,
   totalDecompositionIssues,
 } from "@/lib/idef0/analyze";
 import { canPickDirectory, folderStore, putFiles } from "@/lib/idef0/folder";
@@ -13,7 +14,7 @@ import {
   layerBaseName,
   layerDot,
   layerGraphviz,
-  layerInterfaceMarkdown,
+  layerInterfaceView,
   layerYaml,
 } from "@/lib/idef0/layer-export";
 import {
@@ -30,6 +31,7 @@ import {
   createBlankModel,
   ensureActivityNotes,
   findActivity,
+  insertProcess,
   listDiagramNodes,
   moveProcess,
   parentDiagramNode,
@@ -99,6 +101,7 @@ type IcomDraft = {
   name: string;
   type: string;
   code?: string;
+  local?: boolean;
 };
 
 type Draft = {
@@ -172,6 +175,7 @@ function itemsDraft(
       type: resolved.type,
     };
     if (item.code?.trim()) draft.code = item.code.trim();
+    if (item.local) draft.local = true;
     return draft;
   });
 }
@@ -212,7 +216,9 @@ function itemsFromDraft(
       }
     }
     if (!name) return [];
-    return [{ name, type }];
+    const next: IcomItem = { name, type };
+    if (row.local) next.local = true;
+    return [next];
   });
 }
 
@@ -239,7 +245,7 @@ export function Idef0Studio() {
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [modal, setModal] = useState<
-    null | "source" | "help" | "matrix" | "folder" | "proposal" | "new" | "export" | "types"
+    null | "source" | "help" | "matrix" | "folder" | "proposal" | "new" | "export" | "types" | "add"
   >(null);
   const [typeNameDraft, setTypeNameDraft] = useState("");
   const [typeEdits, setTypeEdits] = useState<Record<string, string>>({});
@@ -261,7 +267,7 @@ export function Idef0Studio() {
   const fileRef = useRef<HTMLInputElement>(null);
   const paperRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const hydrated = useRef(false);
+  const [hydrated, setHydrated] = useState(false);
   const dirtyRef = useRef(false);
   const viewScaleRef = useRef(1);
   const panRef = useRef({ x: 16, y: 16 });
@@ -361,7 +367,7 @@ export function Idef0Studio() {
     } catch {
       // Keep the sample model if stored JSON is unreadable.
     }
-    hydrated.current = true;
+    setHydrated(true);
     void folderStore("read")
       .then((handle) => {
         if (handle?.kind === "directory") setFolder(handle);
@@ -370,9 +376,9 @@ export function Idef0Studio() {
   }, []);
 
   useEffect(() => {
-    if (!hydrated.current) return;
+    if (!hydrated) return;
     persist(model);
-  }, [model, persist]);
+  }, [hydrated, model, persist]);
 
   useEffect(() => {
     if (dirty) return;
@@ -739,6 +745,32 @@ export function Idef0Studio() {
       return;
     }
     commit(() => next, diagram.node, remain[0]?.id ?? null);
+  }
+
+  function insertSelected(
+    place: "before" | "after" | "end",
+    activity = selected,
+  ) {
+    if (diagram.node === "A-0") return;
+    if (diagram.activities.length >= 7) return;
+    const next = insertProcess(
+      model,
+      diagram.node,
+      place === "end" ? null : activity?.id ?? null,
+      place,
+    );
+    const createdId =
+      place === "end" || !activity
+        ? activityIdFor(diagram.node, diagram.activities.length + 1)
+        : place === "before"
+          ? activity.id
+          : activityIdFor(
+              diagram.node,
+              diagram.activities.findIndex((item) => item.id === activity.id) + 2,
+            );
+    commit(() => next, diagram.node, createdId);
+    setContextMenu(null);
+    setModal(null);
   }
 
   function moveSelected(delta: -1 | 1, activity = selected) {
@@ -1194,7 +1226,7 @@ export function Idef0Studio() {
               className="go"
               onClick={() => {
                 if (!guardDirty()) return;
-                promptNames(false);
+                setModal("add");
               }}
             >
               ＋ 新增功能
@@ -1418,24 +1450,39 @@ export function Idef0Studio() {
                 <div className="issue" key={`${issue.msg}-${index}`}>
                   {issue.msg}
                   {issue.to ? (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!guardDirty() || !selected) return;
-                        commit((current) =>
-                          applyIssueFix(
-                            current,
-                            diagram.node,
-                            selected.id,
-                            issue,
-                          ),
-                        );
-                      }}
-                    >
-                      {issue.to === "parent"
-                        ? "補入上層"
-                        : `分配至 ${activityLabel(diagram.node, selected)}`}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!guardDirty() || !selected) return;
+                          commit((current) =>
+                            applyIssueFix(
+                              current,
+                              diagram.node,
+                              selected.id,
+                              issue,
+                            ),
+                          );
+                        }}
+                      >
+                        {issue.to === "parent"
+                          ? "補入上層"
+                          : `分配至 ${activityLabel(diagram.node, selected)}`}
+                      </button>
+                      {issue.to === "parent" ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!guardDirty()) return;
+                            commit((current) =>
+                              markLocalOnly(current, diagram.node, issue),
+                            );
+                          }}
+                        >
+                          只在本層顯現
+                        </button>
+                      ) : null}
+                    </>
                   ) : null}
                 </div>
               ))}
@@ -1711,7 +1758,123 @@ export function Idef0Studio() {
           {modal === "matrix" ? (
             <>
               <h2>本層介面清單</h2>
-              <pre>{layerInterfaceMarkdown(model, diagram.node)}</pre>
+              {(() => {
+                const view = layerInterfaceView(model, diagram.node);
+                return (
+                  <div className="wb-interface">
+                    <p>{view.title}</p>
+                    <h3>作業與 ICOM</h3>
+                    <table className="wb-type-table">
+                      <thead>
+                        <tr>
+                          <th>作業</th>
+                          <th>I 輸入</th>
+                          <th>C 控制</th>
+                          <th>O 輸出</th>
+                          <th>M 機制</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {view.activities.map((activity) => (
+                          <tr key={activity.id}>
+                            <td>
+                              {activity.id} {activity.name}
+                            </td>
+                            <td>{activity.inputs.join("、") || "—"}</td>
+                            <td>{activity.controls.join("、") || "—"}</td>
+                            <td>{activity.outputs.join("、") || "—"}</td>
+                            <td>{activity.mechanisms.join("、") || "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    <h3>介面流向</h3>
+                    <table className="wb-type-table">
+                      <thead>
+                        <tr>
+                          <th>來源</th>
+                          <th>介面</th>
+                          <th>型態</th>
+                          <th>接收端</th>
+                          <th>類別</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {view.flows.map((row, index) => (
+                          <tr key={`${row.source}-${row.name}-${row.target}-${index}`}>
+                            <td>{row.source}</td>
+                            <td>{row.name}</td>
+                            <td>{row.type || "—"}</td>
+                            <td>{row.target}</td>
+                            <td>{row.kind}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    <h3>機制</h3>
+                    {view.mechanisms.length ? (
+                      <ul>
+                        {view.mechanisms.map((name) => (
+                          <li key={name}>{name}</li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p>本層沒有機制。</p>
+                    )}
+                    {view.issues.length ? (
+                      <>
+                        <h3>檢核</h3>
+                        <ul>
+                          {view.issues.map((issue) => (
+                            <li key={issue}>{issue}</li>
+                          ))}
+                        </ul>
+                      </>
+                    ) : null}
+                  </div>
+                );
+              })()}
+            </>
+          ) : null}
+          {modal === "add" ? (
+            <>
+              <h2>新增功能</h2>
+              {selectedId && diagram.activities.some((item) => item.id === selectedId) ? (
+                <>
+                  <p>
+                    相對目前選取的 {selectedId}{" "}
+                    {diagram.activities.find((item) => item.id === selectedId)?.name}
+                  </p>
+                  <button
+                    type="button"
+                    className="go"
+                    disabled={diagram.activities.length >= 7}
+                    onClick={() => insertSelected("before")}
+                  >
+                    新增前置作業
+                  </button>{" "}
+                  <button
+                    type="button"
+                    className="go"
+                    disabled={diagram.activities.length >= 7}
+                    onClick={() => insertSelected("after")}
+                  >
+                    新增後續作業
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p>目前沒有選取作業，將加在本層最後。</p>
+                  <button
+                    type="button"
+                    className="go"
+                    disabled={diagram.activities.length >= 7}
+                    onClick={() => insertSelected("end")}
+                  >
+                    加在本層最後
+                  </button>
+                </>
+              )}
             </>
           ) : null}
           {modal === "types" ? (
@@ -2113,6 +2276,8 @@ export function Idef0Studio() {
               diagram.node !== "A-0" &&
               index >= 0 &&
               index < diagram.activities.length - 1;
+            const canInsert =
+              diagram.node !== "A-0" && diagram.activities.length < 7;
             return (
               <>
                 <button
@@ -2130,14 +2295,24 @@ export function Idef0Studio() {
                 <button
                   type="button"
                   role="menuitem"
-                  disabled={!canDelete}
+                  disabled={!canInsert}
                   onClick={() => {
-                    if (!activity || !canDelete) return;
-                    setContextMenu(null);
-                    deleteSelected(activity);
+                    if (!activity || !canInsert) return;
+                    insertSelected("before", activity);
                   }}
                 >
-                  刪除作業
+                  新增前置作業
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!canInsert}
+                  onClick={() => {
+                    if (!activity || !canInsert) return;
+                    insertSelected("after", activity);
+                  }}
+                >
+                  新增後續作業
                 </button>
                 <button
                   type="button"
@@ -2160,6 +2335,18 @@ export function Idef0Studio() {
                   }}
                 >
                   作業後移
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={!canDelete}
+                  onClick={() => {
+                    if (!activity || !canDelete) return;
+                    setContextMenu(null);
+                    deleteSelected(activity);
+                  }}
+                >
+                  刪除作業
                 </button>
               </>
             );

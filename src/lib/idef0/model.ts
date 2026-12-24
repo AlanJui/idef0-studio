@@ -8,6 +8,7 @@ export function emptyIcom(): IcomItem {
 export function cloneItem(item: IcomItem): IcomItem {
   const cloned: IcomItem = { name: item.name, type: item.type };
   if (item.code?.trim()) cloned.code = item.code.trim();
+  if (item.local) cloned.local = true;
   return cloned;
 }
 
@@ -64,6 +65,7 @@ export function normalizeItems(items: IcomItem[] | undefined): IcomItem[] {
       };
       const code = String(item?.code ?? "").trim();
       if (code) next.code = code;
+      if (item?.local) next.local = true;
       return next;
     })
     .filter((item) => item.name || item.type || item.code);
@@ -448,6 +450,67 @@ export function moveProcess(
   };
   remapInternalOutputCodes(next, idMap);
   return canonicalizeModel(next);
+}
+
+function renumberLayer(
+  model: Idef0Model,
+  node: string,
+  activities: Activity[],
+): Idef0Model {
+  const idMap = new Map<string, string>();
+  activities.forEach((activity, position) => {
+    planDescendantIds(model, activity.id, activityIdFor(node, position + 1), idMap);
+  });
+
+  const rebuilt: Record<string, Diagram> = {};
+  const staleKeys = new Set<string>();
+  activities.forEach((activity, position) => {
+    rebuildMovedDiagrams(
+      model,
+      activity.id,
+      activityIdFor(node, position + 1),
+      rebuilt,
+      staleKeys,
+    );
+  });
+  for (const key of staleKeys) delete model.diagrams[key];
+  Object.assign(model.diagrams, rebuilt);
+
+  model.diagrams[node] = {
+    ...model.diagrams[node],
+    activities: activities.map((activity, position) => ({
+      ...cloneActivity(activity),
+      id: activityIdFor(node, position + 1),
+      number: position + 1,
+    })),
+  };
+  remapInternalOutputCodes(model, idMap);
+  return canonicalizeModel(model);
+}
+
+/** Insert a sibling before or after the selected activity, then renumber the layer. */
+export function insertProcess(
+  model: Idef0Model,
+  node: string,
+  activityId: string | null,
+  place: "before" | "after" | "end",
+  name = "",
+): Idef0Model {
+  const diagram = model.diagrams[node];
+  if (!diagram || node === "A-0") return model;
+  if (diagram.activities.length >= 7) return model;
+  const next = cloneModel(model);
+  const activities = [...next.diagrams[node].activities];
+  const created = emptyActivity(`__new_${node}`, activities.length + 1, name);
+  if (place === "end" || !activityId) {
+    activities.push(created);
+  } else {
+    const index = activities.findIndex((activity) => activity.id === activityId);
+    if (index < 0) return model;
+    activities.splice(place === "before" ? index : index + 1, 0, created);
+  }
+  next.diagrams[node] = { ...next.diagrams[node], activities };
+  return renumberLayer(next, node, activities);
 }
 
 export function diagramTitle(model: Idef0Model, node: string): string {

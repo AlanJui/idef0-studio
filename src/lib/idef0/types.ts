@@ -6,6 +6,8 @@ export type IcomItem = {
   type: string;
   /** Parent ICOM code such as M3. Child diagrams store this instead of name+type. */
   code?: string;
+  /** When true, this flow stays on the current layer and is not promoted upward. */
+  local?: boolean;
 };
 
 export type FlowType = {

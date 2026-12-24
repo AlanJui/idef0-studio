@@ -6,7 +6,7 @@ import {
   parentActivityId,
   parentDiagramNode,
 } from "./model";
-import { canonicalizeModel, withResolvedIcom } from "./icom-ref";
+import { canonicalizeModel, resolveItem, withResolvedIcom } from "./icom-ref";
 import { workbenchItemName } from "./icom-label";
 import { ICOM_SHORT, type Activity, type IcomItem, type IcomKind, type Idef0Model } from "./types";
 
@@ -115,8 +115,11 @@ export function analyzeDiagram(
       });
       ext[t].forEach((v) => {
         const match = itemsOf(parent, kind).find((item) => same(v, item));
-        if (!match) warn(`上層未列 ${ICOM_AUDIT_LABEL[kind]} · ${v.name}`, kind, v, "parent");
-        else if (match.type !== v.type) warn(`${v.name} 上下層型別不一致`);
+        if (!match && !v.local) {
+          warn(`上層未列 ${ICOM_AUDIT_LABEL[kind]} · ${v.name}`, kind, v, "parent");
+        } else if (match && match.type !== v.type) {
+          warn(`${v.name} 上下層型別不一致`);
+        }
       });
     });
   }
@@ -193,4 +196,36 @@ export function applyIssueFix(
     next.diagrams["A-0"].activities[0] = target.activity;
   }
   return canonicalizeModel(next);
+}
+
+/** Keep a lower-layer flow on this diagram instead of promoting it upward. */
+export function markLocalOnly(
+  model: Idef0Model,
+  node: string,
+  issue: DiagramIssue,
+): Idef0Model {
+  if (!issue.kind || !issue.item || issue.to !== "parent" || node === "A-0") {
+    return model;
+  }
+  const next = structuredClone(model) as Idef0Model;
+  const diagram = next.diagrams[node];
+  if (!diagram) return model;
+  const targetName = issue.item.name.trim();
+  let marked = false;
+  for (const activity of diagram.activities) {
+    const field = `${issue.kind}s` as "inputs" | "controls" | "outputs" | "mechanisms";
+    activity[field] = activity[field].map((item) => {
+      const resolved = resolveItem(model, node, issue.kind!, item);
+      if (resolved.name.trim() !== targetName) return item;
+      marked = true;
+      const kept = { ...item, local: true };
+      delete kept.code;
+      if (!kept.name) {
+        kept.name = resolved.name;
+        kept.type = item.type || resolved.type;
+      }
+      return kept;
+    });
+  }
+  return marked ? canonicalizeModel(next) : model;
 }

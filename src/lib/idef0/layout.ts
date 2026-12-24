@@ -165,6 +165,26 @@ function producedBy(activities: Activity[]): Map<string, Activity> {
   return map;
 }
 
+function parentOutputIndex(parentItems: IcomItem[], item: IcomItem): number {
+  const key = itemKey(item);
+  if (!key) return -1;
+  return parentItems.findIndex((parent) => itemKey(parent) === key);
+}
+
+function outputDiagramLabel(
+  activity: Activity,
+  index: number,
+  item: IcomItem,
+  parentItems: IcomItem[],
+): string {
+  if (parentOutputIndex(parentItems, item) >= 0) {
+    return boundaryIcomLabel("output", parentItems, item);
+  }
+  const name = workbenchItemName(item, "output");
+  const code = `${activity.id}.O${index + 1}`;
+  return name ? `${code} ${name}` : code;
+}
+
 export function layoutDiagram(model: Idef0Model, node: string): DiagramLayout {
   model = withResolvedIcom(model);
   const diagram = model.diagrams[node];
@@ -370,7 +390,7 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
     ...activities.flatMap((activity) =>
       activity.outputs.map((item, index) =>
         labelPixelWidth(
-          `${activity.id}.O${index + 1} ${workbenchItemName(item, "output")}`,
+          outputDiagramLabel(activity, index, item, parent?.outputs ?? []),
         ),
       ),
     ),
@@ -465,7 +485,8 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
 
     activity.outputs.forEach((item, index) => {
       const key = itemKey(item);
-      if (!key || consumed.has(key)) return;
+      const parentAssigned = parentOutputIndex(parent?.outputs ?? [], item) >= 0;
+      if (!key || (consumed.has(key) && !parentAssigned)) return;
       const port = outputPorts.get(`${activity.id}:${key}`);
       if (port == null) return;
       arrows.push({
@@ -479,7 +500,7 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
       labels.push({
         id: `ext-out-${activity.id}-${index}`,
         kind: "output",
-        text: boundaryIcomLabel("output", parent?.outputs ?? [], item),
+        text: outputDiagramLabel(activity, index, item, parent?.outputs ?? []),
         x: box.x + box.w + 44,
         y: port + 4,
         anchor: "start",
@@ -551,7 +572,8 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
         0,
         activity.outputs.findIndex((item) => itemKey(item) === key)
       );
-      const internalCode = `${activity.id}.O${siblingIndex + 1}`;
+      const parentAssigned =
+        parentOutputIndex(parent?.outputs ?? [], output) >= 0;
       const channelX =
         producerBox.x + producerBox.w + Math.max(18, sideOverflow + 16) + siblingIndex * 14;
       arrows.push({
@@ -563,14 +585,16 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
         ],
         arrow: false,
       });
-      labels.push({
-        id: `int-label-${activity.id}-${key}`,
-        kind: "output",
-        text: `${internalCode} ${workbenchItemName(output, "output")}`,
-        x: channelX + 8,
-        y: outPort - 8,
-        anchor: "start",
-      });
+      if (!parentAssigned) {
+        labels.push({
+          id: `int-label-${activity.id}-${key}`,
+          kind: "output",
+          text: outputDiagramLabel(activity, siblingIndex, output, parent?.outputs ?? []),
+          x: channelX + 8,
+          y: outPort - 8,
+          anchor: "start",
+        });
+      }
       consumers.forEach((consumer) => {
         const consumerBox = boxById.get(consumer.id);
         if (!consumerBox) return;

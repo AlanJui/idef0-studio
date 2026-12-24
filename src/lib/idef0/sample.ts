@@ -6,32 +6,32 @@ export const SAMPLE_MV_YAML = `name: 閩音詩詞MV産生器
 description: 依據Excel之【漢字注音】工作表，製作：帶有語音誦讀+漢字標音字幕之閩音詩詞 MV 影片。
 note: "- 語音合成器：閩音 App（https://minnan-voice.apps.grok.bot/）使用 TTS API 將漢字成合語音"
 inputs:
-  - name: 漢字注音工作表
-    type: 1
+  - name: 詩詞漢字文檔
+    type: "11"
 outputs:
   - name: 閩音詩詞MV影片
-    type: 2
+    type: "2"
 controls:
   - name: 漢字標音轉換指引
-    type: 3
+    type: "3"
 mechanisms:
-  - name: 操作介面
-    type: 4
+  - name: 漢字標音工具
+    type: "5"
   - name: 影片合成器
-    type: 5
+    type: "5"
   - name: 語音合成器
-    type: 5
+    type: "5"
   - name: 字幕合成器
-    type: 5
+    type: "5"
 types:
   - id: 1
-    name: Excel檔案
+    name: .xls檔案
   - id: 2
     name: .mp4檔案
   - id: 3
-    name: 作業指南文件
+    name: 作業指導書
   - id: 4
-    name: 網頁介面
+    name: 操作介面
   - id: 5
     name: App
   - id: 6
@@ -44,6 +44,8 @@ types:
     name: .csv檔案
   - id: 10
     name: .png檔案
+  - id: 11
+    name: .txt檔案
 process:
   - id: A1
     name: 製作漢字標音網頁
@@ -60,25 +62,70 @@ process:
       - I1
     outputs:
       - name: 漢字標音網頁
-        type: 6
+        type: "6"
     controls:
       - C1
-    mechanisms: []
-    process: []
+    mechanisms:
+      - M1
+    process:
+      - id: A11
+        name: 標注漢字讀音
+        description: ""
+        note: ""
+        inputs:
+          - I1
+        outputs:
+          - name: 【漢字注音】工作表
+            type: "1"
+        controls:
+          - C1
+        mechanisms:
+          - M1
+        process: []
+      - id: A12
+        name: 校訂漢字讀音
+        description: ""
+        note: ""
+        inputs:
+          - A11.O1
+        outputs:
+          - name: 已校對【漢字注音】工作表
+            type: "1"
+        controls:
+          - C1
+        mechanisms:
+          - name: a300.py
+            type: "5"
+        process: []
+      - id: A13
+        name: 製作標音網頁
+        description: ""
+        note: ""
+        inputs:
+          - A12.O1
+        outputs:
+          - O1
+        controls:
+          - C1
+        mechanisms:
+          - name: a400.py
+            type: "5"
+          - name: c200.py
+            type: "5"
+        process: []
   - id: A2
     name: 製作閩南話誦讀語音
     description: 依據【漢字標音網頁】檔案，產出閩南話誦讀語音檔案。
     note: ""
     inputs:
-      - name: 漢字標音網頁
-        type: 6
+      - A1.O1
     outputs:
       - name: 閩音誦讀語音
-        type: 7
+        type: "7"
       - name: 閩音誦讀字幕
-        type: 8
+        type: "8"
       - name: 字幕合成清單
-        type: 9
+        type: "9"
     controls:
       - C1
     mechanisms:
@@ -104,8 +151,7 @@ process:
         description: ""
         note: "App: 閩音（https://minnan-voice.apps.grok.bot/）"
         inputs:
-          - name: 漢字音節【合成清單】
-            type: ""
+          - A21.O1
         outputs:
           - O1
           - O3
@@ -118,8 +164,7 @@ process:
         description: ""
         note: ""
         inputs:
-          - name: 漢字音節【合成清單】
-            type: ""
+          - A21.O1
         outputs:
           - O2
         controls:
@@ -132,15 +177,12 @@ process:
     description: 依據【漢字標音網頁】檔案，產出閩音詩詞MV檔案。
     note: 目前【字幕合成清單 | .csv檔案】用途定位，尚未明確。
     inputs:
-      - name: 字幕合成清單
-        type: 9
-      - name: 閩音誦讀字幕
-        type: 8
-      - name: 漢字標音網頁
-        type: 6
+      - A2.O3
+      - A2.O2
+      - A1.O1
     outputs:
       - name: 圖形化漢字標音字幕
-        type: 10
+        type: "10"
     controls:
       - C1
     mechanisms: []
@@ -150,18 +192,15 @@ process:
     description: 依據【閩音誦讀語音】與【閩音詩詞MV】檔案，產出閩音詩詞MV影片。
     note: ""
     inputs:
-      - name: 圖形化漢字標音字幕
-        type: 10
-      - name: 閩音誦讀語音
-        type: 7
+      - A3.O1
+      - A2.O1
     outputs:
       - O1
     controls: []
     mechanisms:
-      - M1
       - M2
     process: []
-`;
+`
 
 export const SAMPLE_ORDER_YAML = `name: 客戶訂單履行系統
 description: 分析客戶訂單履行功能與跨層 ICOM 追蹤。

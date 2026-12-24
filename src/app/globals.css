@@ -103,7 +103,10 @@ button:hover, .active { background: #def4ef; color: #006555; }
 .wb-icom-row input, .wb-icom-row select { width: 100%; margin: 0; }
 .wb-icom-row button { padding: 4px 7px; }
 .wb-type-table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; }
-.wb-type-table th, .wb-type-table td { border-bottom: 1px solid #dde5eb; padding: 6px 4px; text-align: left; }
+.wb-type-table th, .wb-type-table td { border-bottom: 1px solid #dde5eb; padding: 6px 4px; text-align: left; vertical-align: top; }
+.wb-interface { max-height: 70vh; overflow: auto; }
+.wb-interface h3 { margin: 14px 0 6px; }
+.issue button { margin-right: 6px; }
 .wb-type-table input { width: 100%; margin: 0; }
 .wb-context {
   position: fixed;
