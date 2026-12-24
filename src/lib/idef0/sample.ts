@@ -46,6 +46,8 @@ types:
     name: .png檔案
   - id: 11
     name: .txt檔案
+  - id: 12
+    name: Grok Bot
 process:
   - id: A1
     name: 製作漢字標音網頁
@@ -185,7 +187,10 @@ process:
         type: "10"
     controls:
       - C1
-    mechanisms: []
+    mechanisms:
+      - name: 字幕前置作業
+        type: "12"
+        local: true
     process: []
   - id: A4
     name: 製作閩音詩詞MV影片

@@ -99,6 +99,41 @@ test("可解析使用者提供的 MV 産生器 YAML", () => {
   );
 });
 
+test("MV 範例 A3 機制以本層通道畫出", () => {
+  const model = loadSampleModel();
+  const grok = model.types?.find((entry) => entry.name === "Grok Bot");
+  assert.ok(grok);
+  assert.equal(model.diagrams.A0.activities[2]?.id, "A3");
+  assert.equal(model.diagrams.A0.activities[2]?.mechanisms[0]?.name, "字幕前置作業");
+  assert.equal(model.diagrams.A0.activities[2]?.mechanisms[0]?.type, grok?.id);
+  assert.equal(model.diagrams.A0.activities[2]?.mechanisms[0]?.local, true);
+  assert.equal(
+    model.diagrams["A-0"].activities[0]?.mechanisms.some((item) => item.name === "字幕前置作業"),
+    false,
+  );
+  const svg = renderDiagramSvg(model, "A0");
+  assert.match(svg, /A0\.M1 字幕前置作業 \(Grok Bot\)/);
+  assert.match(svg, />\( \)</);
+  assert.doesNotMatch(svg, /M1\.1 字幕前置作業/);
+  assert.doesNotMatch(svg, /M\? 字幕前置作業/);
+  assert.doesNotMatch(renderDiagramSvg(model, "A-0"), /字幕前置作業/);
+  assert.equal(
+    analyzeCurrent(model, "A0").issues.some((issue) => issue.msg.includes("字幕前置作業")),
+    false,
+  );
+  assert.equal(
+    verifyCurrent(model, "A0").some((issue) => issue.code === "boundary-ok"),
+    true,
+  );
+  const dumped = dumpProjectYaml(model);
+  assert.match(dumped, /name: 字幕前置作業/);
+  assert.match(dumped, /local: true/);
+  assert.match(dumped, /name: Grok Bot/);
+  const roundtrip = projectToModel(parseProjectTree(dumped));
+  assert.equal(roundtrip.diagrams.A0.activities[2]?.mechanisms[0]?.local, true);
+  assert.match(renderDiagramSvg(roundtrip, "A0"), /A0\.M1 字幕前置作業 \(Grok Bot\)/);
+});
+
 test("專案 YAML 匯出會寫入 process id", () => {
   const dumped = dumpProjectYaml(loadSampleModel());
   for (const id of ["A1", "A2", "A3", "A4", "A11", "A12", "A13", "A21", "A22", "A23"]) {
@@ -262,7 +297,8 @@ test("可輸出 Graphviz 四向埠與 Mermaid 語法", () => {
   const dot = renderDiagramDot(model, "A0");
   assert.match(dot, /A1:e -> A2:w/);
   assert.match(dot, /EXT_MECH_0 -> A1:s/);
-  assert.match(dot, /EXT_MECH_3 -> A4:s/);
+  assert.match(dot, /EXT_MECH_3 -> A3:s/);
+  assert.match(dot, /EXT_MECH_4 -> A4:s/);
   assert.match(dot, /color="#9ec9d6"/);
   assert.match(dot, /color="#7dcea0"/);
   const mermaid = renderDiagramMermaid(model, "A-0");
