@@ -114,8 +114,13 @@ export function renderLayoutSvg(
 
   const segments = layout.arrows.flatMap((arrow) => {
     const color = ICOM_COLOR[arrow.kind];
-    const dash =
-      arrow.kind === "control" ? ' stroke-dasharray="6 4"' : arrow.kind === "mechanism" ? ' stroke-dasharray="2 4"' : "";
+    const dash = arrow.solid
+      ? ""
+      : arrow.kind === "control"
+        ? ' stroke-dasharray="6 4"'
+        : arrow.kind === "mechanism"
+          ? ' stroke-dasharray="2 4"'
+          : "";
     return arrowSegments(arrow.points, color, dash);
   });
   const horizontals = segments.filter((segment) => segment.y1 === segment.y2);
@@ -148,6 +153,12 @@ export function renderLayoutSvg(
     const head = arrow.arrow === false ? "" : arrowHead(arrow.points);
     if (head) {
       parts.push(`<polygon points="${head}" fill="${color}"/>`);
+    }
+    if (arrow.tunnel && arrow.points[0]) {
+      const tail = arrow.kind === "output" ? arrow.points[arrow.points.length - 1]! : arrow.points[0]!;
+      parts.push(
+        `<text x="${tail.x}" y="${tail.y + 4}" text-anchor="middle" font-family="'Noto Sans TC','Microsoft JhengHei',sans-serif" font-size="14" fill="${color}">( )</text>`
+      );
     }
     if (arrow.label && arrow.labelAt) {
       parts.push(

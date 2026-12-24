@@ -40,6 +40,10 @@ export type LayoutArrow = {
   label?: string;
   labelAt?: Point;
   arrow?: boolean;
+  /** Branch trunks and splits stay solid, unlike ordinary mechanism dashes. */
+  solid?: boolean;
+  /** Free tunnel tail. Parentheses are drawn here; the label stays unwrapped. */
+  tunnel?: boolean;
 };
 
 export type DiagramLayout = {
@@ -530,7 +534,7 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
         text: tunnel
           ? tunnelLabel(tunnel, item, "input")
           : boundaryIcomLabel("input", parent?.inputs ?? [], item),
-        x: box.x - 44,
+        x: box.x - (tunnel ? 58 : 44),
         y: port + 4,
         anchor: "end",
       });
@@ -541,6 +545,7 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
           { x: box.x - 36, y: port },
           { x: box.x, y: port },
         ],
+        tunnel: Boolean(tunnel),
       });
     });
 
@@ -560,6 +565,7 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
           { x: box.x + box.w, y: port },
           { x: box.x + box.w + 36, y: port },
         ],
+        tunnel: Boolean(tunnel),
       });
       labels.push({
         id: `ext-out-${activity.id}-${index}`,
@@ -567,7 +573,7 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
         text: tunnel
           ? tunnelLabel(tunnel, item, "output")
           : outputDiagramLabel(activity, index, item, parent?.outputs ?? []),
-        x: box.x + box.w + 44,
+        x: box.x + box.w + (tunnel ? 58 : 44),
         y: port + 4,
         anchor: "start",
       });
@@ -586,9 +592,9 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
         text: tunnel
           ? tunnelLabel(tunnel, item, "control")
           : boundaryIcomLabel("control", parent?.controls ?? [], item),
-        x: port,
+        x: tunnel ? port + 16 : port,
         y: box.y - 34,
-        anchor: "middle",
+        anchor: tunnel ? "start" : "middle",
       });
       arrows.push({
         id: `ext-ctrl-${key}-${activity.id}`,
@@ -597,6 +603,7 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
           { x: port, y: box.y - 26 },
           { x: port, y: box.y },
         ],
+        tunnel: Boolean(tunnel),
       });
     });
 
@@ -616,9 +623,9 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
         text: tunnel
           ? tunnelLabel(tunnel, item, "mechanism")
           : boundaryIcomLabel("mechanism", parent?.mechanisms ?? [], item),
-        x: port,
+        x: tunnel ? port + 16 : port,
         y: labelY,
-        anchor: "middle",
+        anchor: tunnel ? "start" : "middle",
       });
       arrows.push({
         id: `ext-mech-${key}-${activity.id}`,
@@ -627,6 +634,7 @@ function layoutDecomposition(model: Idef0Model, diagram: Diagram): DiagramLayout
           { x: port, y: labelY - 16 },
           { x: port, y: box.y + box.h },
         ],
+        tunnel: Boolean(tunnel),
       });
     });
   }
@@ -802,7 +810,7 @@ function drawBranchedFlows(args: {
 
     if (kind === "mechanism") {
       const xs = consumers.map((consumer) => consumer.port);
-      const left = Math.min(28, ...xs);
+      const left = 12;
       const right = Math.max(...xs);
       arrows.push({
         id: `branch-trunk-${parentCode}`,
@@ -812,6 +820,7 @@ function drawBranchedFlows(args: {
           { x: right, y: rail },
         ],
         arrow: false,
+        solid: true,
       });
       labels.push({
         id: `branch-parent-${parentCode}`,
@@ -819,7 +828,7 @@ function drawBranchedFlows(args: {
         text: parentItem
           ? boundaryIcomLabel("mechanism", parentItems, parentItem)
           : parentCode,
-        x: left,
+        x: left + 8,
         y: rail + 22,
         anchor: "start",
       });
@@ -831,6 +840,7 @@ function drawBranchedFlows(args: {
             { x: consumer.port, y: rail },
             { x: consumer.port, y: consumer.box.y + consumer.box.h },
           ],
+          solid: true,
         });
         const code = branchCodeFor(branchCodes, consumer.item);
         labels.push({
@@ -855,10 +865,21 @@ function drawBranchedFlows(args: {
         id: `branch-trunk-${parentCode}`,
         kind,
         points: [
+          { x: 12, y: top },
+          { x: rail, y: top },
+        ],
+        arrow: false,
+        solid: true,
+      });
+      arrows.push({
+        id: `branch-rail-${parentCode}`,
+        kind,
+        points: [
           { x: rail, y: top },
           { x: rail, y: bottom },
         ],
         arrow: false,
+        solid: true,
       });
       labels.push({
         id: `branch-parent-${parentCode}`,
@@ -876,6 +897,7 @@ function drawBranchedFlows(args: {
             { x: rail, y: consumer.port },
             { x: consumer.box.x, y: consumer.port },
           ],
+          solid: true,
         });
         const code = branchCodeFor(branchCodes, consumer.item);
         labels.push({
@@ -899,10 +921,21 @@ function drawBranchedFlows(args: {
       id: `branch-trunk-${parentCode}`,
       kind,
       points: [
+        { x: left, y: 12 },
+        { x: left, y: rail },
+      ],
+      arrow: false,
+      solid: true,
+    });
+    arrows.push({
+      id: `branch-rail-${parentCode}`,
+      kind,
+      points: [
         { x: left, y: rail },
         { x: right, y: rail },
       ],
       arrow: false,
+      solid: true,
     });
     labels.push({
       id: `branch-parent-${parentCode}`,
@@ -920,6 +953,7 @@ function drawBranchedFlows(args: {
           { x: consumer.port, y: rail },
           { x: consumer.port, y: consumer.box.y },
         ],
+        solid: true,
       });
       const code = branchCodeFor(branchCodes, consumer.item);
       labels.push({

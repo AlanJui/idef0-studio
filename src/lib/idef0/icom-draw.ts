@@ -22,8 +22,7 @@ export function branchCode(parentCode: string, serial: number): string {
 
 export function tunnelLabel(code: string, item: IcomItem, kind: IcomKind): string {
   const name = workbenchItemName(item, kind);
-  const body = name ? `${code} ${name}` : code;
-  return `(${body})`;
+  return name ? `${code} ${name}` : code;
 }
 
 export function branchLabel(code: string, item: IcomItem, kind: IcomKind): string {

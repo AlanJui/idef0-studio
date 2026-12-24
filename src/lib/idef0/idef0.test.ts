@@ -1042,12 +1042,15 @@ test("只在本層顯現後機制改畫通道括號與本層編號", () => {
   assert.ok(issue);
   model = markLocalOnly(model, "A1", issue!);
   const svg = renderDiagramSvg(model, "A1");
-  assert.match(svg, /\(A1\.M1 a300\.py \(App\)\)/);
+  assert.match(svg, />A1\.M1 a300\.py \(App\)</);
+  assert.match(svg, />\( \)</);
+  assert.doesNotMatch(svg, /\(A1\.M1 a300\.py \(App\)\)/);
   assert.doesNotMatch(svg, /M\? a300\.py/);
   assert.doesNotMatch(svg, /A12\.M1/);
   const layout = layoutDiagram(model, "A1");
   const tunnel = layout.arrows.find((arrow) => arrow.id.includes("a300.py"));
   assert.ok(tunnel);
+  assert.equal(tunnel!.tunnel, true);
   assert.equal(tunnel!.points.at(-1)?.y, layout.boxes[1]?.y + layout.boxes[1]?.h);
 });
 
@@ -1076,8 +1079,28 @@ test("上層機制分支保留邊界主線並寫出分支編號", () => {
   const layout = layoutDiagram(model, "A1");
   const trunk = layout.arrows.find((arrow) => arrow.id === "branch-trunk-M1");
   assert.ok(trunk);
+  assert.equal(trunk!.solid, true);
   assert.equal(trunk!.points[0]?.y, trunk!.points[1]?.y);
-  assert.ok((trunk!.points[0]?.x ?? 99) <= 36);
+  assert.equal(trunk!.points[0]?.x, 12);
+  const a11 = layout.labels.filter(
+    (label) => label.kind === "mechanism" && label.id.includes("A11"),
+  );
+  assert.deepEqual(
+    a11.map((label) => label.text),
+    ["M1.1 a100.py (App)"],
+  );
+  assert.equal(
+    layout.labels.filter((label) => label.text === "M1 漢字標音工具 (App)").length,
+    1,
+  );
+  const branchArrows = layout.arrows.filter((arrow) => arrow.id.startsWith("branch-"));
+  assert.ok(branchArrows.length >= 4);
+  assert.ok(branchArrows.every((arrow) => arrow.solid));
+  const mechanismLines = [...svg.matchAll(/<(?:line|path)[^>]*stroke="#7dcea0"[^>]*>/g)].map(
+    (match) => match[0],
+  );
+  const solidMechanism = mechanismLines.filter((line) => !line.includes("stroke-dasharray"));
+  assert.ok(solidMechanism.length >= 4);
   const dumped = dumpProjectYaml(model);
   assert.match(dumped, /branch: M1/);
   const roundtrip = projectToModel(parseProjectTree(dumped));
