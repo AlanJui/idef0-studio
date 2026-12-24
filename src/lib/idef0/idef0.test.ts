@@ -16,6 +16,7 @@ import { renderDiagramMermaid } from "./render-mermaid";
 import { layoutDiagram, type LayoutBox, type Point } from "./layout";
 import { createBlankModel, decomposeActivity, modelToProject, projectToModel } from "./model";
 import { dumpProjectYaml, parseProjectTree } from "./yaml";
+import { matchFilePattern, SWITCH_FILE_PATTERN } from "./folder";
 import { analyzeCurrent, markLocalOnly } from "./analyze";
 import {
   PLANNING_DOCUMENT_FILENAME,
@@ -1189,4 +1190,13 @@ test("上層機制分支保留邊界主線並寫出分支編號", () => {
   const issues = analyzeCurrent(model, "A1").issues.map((issue) => issue.msg).join("\n");
   assert.doesNotMatch(issues, /上層未列 M 機制 · a300\.py/);
   assert.doesNotMatch(issues, /未分配 M1/);
+});
+
+test("切換預設檔名樣式可對上專案 YAML 與編號副本", () => {
+  assert.equal(SWITCH_FILE_PATTERN, "專案*.yaml");
+  assert.equal(matchFilePattern("專案.yaml", SWITCH_FILE_PATTERN), true);
+  assert.equal(matchFilePattern("專案 (1).yaml", SWITCH_FILE_PATTERN), true);
+  assert.equal(matchFilePattern("專案 (3).yaml", SWITCH_FILE_PATTERN), true);
+  assert.equal(matchFilePattern("壞檔.yaml", SWITCH_FILE_PATTERN), false);
+  assert.equal(matchFilePattern("專案 (1).yaml", "專案 (1).yaml"), true);
 });

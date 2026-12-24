@@ -1,7 +1,34 @@
 const DB_NAME = "idef0-local-folders";
 
+export const SWITCH_FILE_PATTERN = "專案*.yaml";
+
 export function canPickDirectory(): boolean {
   return typeof window !== "undefined" && typeof window.showDirectoryPicker === "function" && window.top === window.self;
+}
+
+export function matchFilePattern(name: string, pattern: string): boolean {
+  const escaped = pattern
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*/g, ".*")
+    .replace(/\?/g, ".");
+  return new RegExp(`^${escaped}$`, "i").test(name);
+}
+
+export function isYamlFileName(name: string): boolean {
+  return /\.ya?ml$/i.test(name);
+}
+
+export async function listDirectoryFileNames(
+  dir: FileSystemDirectoryHandle,
+): Promise<string[]> {
+  const names: string[] = [];
+  const iterable = dir as FileSystemDirectoryHandle & {
+    entries: () => AsyncIterableIterator<[string, FileSystemHandle]>;
+  };
+  for await (const [name, handle] of iterable.entries()) {
+    if (handle.kind === "file") names.push(name);
+  }
+  return names.sort((a, b) => a.localeCompare(b, "zh-Hant"));
 }
 
 export function folderStore(

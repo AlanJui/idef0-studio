@@ -50,6 +50,25 @@ html, body {
 .wb-header .plan-template { color: #d7e6ef; }
 .wb-header .plan-template select { color: white; background: #234359; border-color: #436073; }
 .wb-modal .plan-template { margin: 8px 0 12px; }
+.wb-switch-files {
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid #dde5eb;
+  border-radius: 8px;
+  margin: 8px 0 12px;
+  background: #f8fbfd;
+}
+.wb-switch-files button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 6px 10px;
+}
+.wb-switch-files button[aria-selected="true"] { background: #d7e8f7; }
+.wb-switch-type { margin: 8px 0; color: #355066; }
 
 button, select, input, textarea {
   font: inherit;
