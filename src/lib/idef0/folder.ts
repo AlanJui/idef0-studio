@@ -1,3 +1,5 @@
+import { WORK_PICKER_ID } from "./save-as";
+
 const DB_NAME = "idef0-local-folders";
 
 export const SWITCH_FILE_PATTERN = "專案*.yaml";
@@ -60,28 +62,119 @@ export function canOpenFilePicker(): boolean {
   return typeof window !== "undefined" && typeof window.showOpenFilePicker === "function" && window.top === window.self;
 }
 
-export async function pickSwitchFile(): Promise<{ name: string; text: string } | null> {
+export function switchOpenOptions(startIn?: FileSystemHandle | null): {
+  id: string;
+  multiple: false;
+  excludeAcceptAllOption: true;
+  types: typeof SWITCH_OPEN_FILTERS;
+  startIn?: FileSystemHandle;
+} {
+  const options: {
+    id: string;
+    multiple: false;
+    excludeAcceptAllOption: true;
+    types: typeof SWITCH_OPEN_FILTERS;
+    startIn?: FileSystemHandle;
+  } = {
+    id: WORK_PICKER_ID,
+    multiple: false,
+    excludeAcceptAllOption: true,
+    types: SWITCH_OPEN_FILTERS,
+  };
+  if (startIn) options.startIn = startIn;
+  return options;
+}
+
+export async function pickSwitchFileHandle(
+  startIn?: FileSystemHandle | null,
+): Promise<FileSystemFileHandle | null> {
   if (!canOpenFilePicker() || !window.showOpenFilePicker) return null;
   try {
-    const [handle] = await window.showOpenFilePicker({
-      id: "idef0-switch",
-      multiple: false,
-      excludeAcceptAllOption: true,
-      types: SWITCH_OPEN_FILTERS,
-    });
-    if (!handle) return null;
-    const file = await handle.getFile();
-    return { name: file.name, text: await file.text() };
+    const [handle] = await window.showOpenFilePicker(switchOpenOptions(startIn));
+    return handle ?? null;
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") return null;
+    if (startIn && error instanceof DOMException) {
+      try {
+        const [handle] = await window.showOpenFilePicker(switchOpenOptions());
+        return handle ?? null;
+      } catch (retryError) {
+        if (retryError instanceof DOMException && retryError.name === "AbortError") return null;
+        throw retryError;
+      }
+    }
     throw error;
   }
 }
 
-export function folderStore(
+export async function pickSwitchFile(
+  startIn?: FileSystemHandle | null,
+): Promise<{ name: string; text: string; handle: FileSystemFileHandle } | null> {
+  const handle = await pickSwitchFileHandle(startIn);
+  if (!handle) return null;
+  const file = await handle.getFile();
+  return { name: file.name, text: await file.text(), handle };
+}
+
+type DirectoryPermissionHandle = FileSystemDirectoryHandle & {
+  queryPermission?: (opts: { mode: "read" | "readwrite" }) => Promise<PermissionState>;
+  requestPermission?: (opts: { mode: "read" | "readwrite" }) => Promise<PermissionState>;
+};
+
+export async function directoryWriteGranted(
+  directory: FileSystemDirectoryHandle,
+): Promise<boolean> {
+  const permission = directory as DirectoryPermissionHandle;
+  if (!permission.queryPermission) return true;
+  return (await permission.queryPermission({ mode: "readwrite" })) === "granted";
+}
+
+export async function ensureDirectoryWritePermission(
+  directory: FileSystemDirectoryHandle,
+): Promise<boolean> {
+  if (await directoryWriteGranted(directory)) return true;
+  const permission = directory as DirectoryPermissionHandle;
+  if (!permission.requestPermission) return true;
+  return (await permission.requestPermission({ mode: "readwrite" })) === "granted";
+}
+
+export async function pickWorkDirectory(
+  startIn?: FileSystemHandle | null,
+): Promise<FileSystemDirectoryHandle | null> {
+  if (!canPickDirectory() || !window.showDirectoryPicker) return null;
+  try {
+    const options: {
+      mode: "readwrite";
+      id: string;
+      startIn?: FileSystemHandle;
+    } = {
+      mode: "readwrite",
+      id: WORK_PICKER_ID,
+    };
+    if (startIn) options.startIn = startIn;
+    return await window.showDirectoryPicker(options);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") return null;
+    if (startIn && error instanceof DOMException) {
+      try {
+        return await window.showDirectoryPicker({
+          mode: "readwrite",
+          id: WORK_PICKER_ID,
+        });
+      } catch (retryError) {
+        if (retryError instanceof DOMException && retryError.name === "AbortError") return null;
+        throw retryError;
+      }
+    }
+    throw error;
+  }
+}
+
+function prefStore<T>(
+  key: string,
   action: "read" | "write",
-  value?: FileSystemDirectoryHandle | null
-): Promise<FileSystemDirectoryHandle | undefined> {
+  value?: T | null,
+): Promise<T | undefined> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, 1);
     req.onupgradeneeded = () => req.result.createObjectStore("prefs");
@@ -94,11 +187,11 @@ export function folderStore(
         const store = tx.objectStore("prefs");
         const request =
           action === "read"
-            ? store.get("dir")
+            ? store.get(key)
             : value
-              ? store.put(value, "dir")
-              : store.delete("dir");
-        tx.oncomplete = () => resolve(request.result as FileSystemDirectoryHandle | undefined);
+              ? store.put(value, key)
+              : store.delete(key);
+        tx.oncomplete = () => resolve(request.result as T | undefined);
         tx.onabort = () => reject(tx.error);
       } catch (error) {
         reject(error);
@@ -107,6 +200,20 @@ export function folderStore(
       }
     };
   });
+}
+
+export function folderStore(
+  action: "read" | "write",
+  value?: FileSystemDirectoryHandle | null
+): Promise<FileSystemDirectoryHandle | undefined> {
+  return prefStore("dir", action, value);
+}
+
+export function workAnchorStore(
+  action: "read" | "write",
+  value?: FileSystemFileHandle | null,
+): Promise<FileSystemFileHandle | undefined> {
+  return prefStore("anchor", action, value);
 }
 
 export async function putFiles(
@@ -182,15 +289,27 @@ declare global {
     showDirectoryPicker?: (options?: {
       mode?: "read" | "readwrite";
       id?: string;
+      startIn?: FileSystemHandle | string;
     }) => Promise<FileSystemDirectoryHandle>;
     showOpenFilePicker?: (options?: {
       multiple?: boolean;
       excludeAcceptAllOption?: boolean;
       id?: string;
+      startIn?: FileSystemHandle | string;
       types?: {
         description?: string;
         accept: Record<string, string[]>;
       }[];
     }) => Promise<FileSystemFileHandle[]>;
+    showSaveFilePicker?: (options?: {
+      suggestedName?: string;
+      excludeAcceptAllOption?: boolean;
+      id?: string;
+      startIn?: FileSystemHandle | string;
+      types?: {
+        description?: string;
+        accept: Record<string, string[]>;
+      }[];
+    }) => Promise<FileSystemFileHandle>;
   }
 }

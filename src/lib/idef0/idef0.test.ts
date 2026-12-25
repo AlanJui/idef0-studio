@@ -16,7 +16,20 @@ import { renderDiagramMermaid } from "./render-mermaid";
 import { layoutDiagram, type LayoutBox, type Point } from "./layout";
 import { createBlankModel, decomposeActivity, modelToProject, projectToModel } from "./model";
 import { dumpProjectYaml, parseProjectTree } from "./yaml";
-import { SWITCH_FILE_PATTERN, SWITCH_OPEN_FILTERS } from "./folder";
+import { SWITCH_FILE_PATTERN, SWITCH_OPEN_FILTERS, switchOpenOptions } from "./folder";
+import {
+  directoryContainingFile,
+  embedCompanionImages,
+  ensureImgsDirectory,
+  exportSuggestedName,
+  exportUsesImgsFolder,
+  IMGS_FOLDER_NAME,
+  imgsDirectoryExists,
+  payloadForSavedName,
+  savePickerOptions,
+  WORK_PICKER_ID,
+  workPickerStart,
+} from "./save-as";
 import { analyzeCurrent, markLocalOnly } from "./analyze";
 import {
   PLANNING_DOCUMENT_FILENAME,
@@ -1178,4 +1191,73 @@ test("切換開啟對話框預設為專案檔案並提供三種檔案類型", ()
   const allFiles = SWITCH_OPEN_FILTERS[2]?.accept["*/*"] ?? [];
   assert.ok(allFiles.includes(".txt"));
   assert.ok(allFiles.includes(".yaml"));
+  assert.equal(switchOpenOptions().id, WORK_PICKER_ID);
+});
+
+test("切換後的工作目錄會成為匯出與企劃書另存的預設位置", () => {
+  const switched = { kind: "file" } as FileSystemHandle;
+  const previous = { kind: "directory" } as FileSystemHandle;
+  assert.equal(workPickerStart({ anchor: switched, directory: previous }), switched);
+  assert.equal(workPickerStart({ directory: previous }), previous);
+  assert.equal(workPickerStart({}), undefined);
+  const save = savePickerOptions("a0.svg", switched);
+  assert.equal(save.id, WORK_PICKER_ID);
+  assert.equal(save.suggestedName, "a0.svg");
+  assert.equal(save.startIn, switched);
+  assert.equal(savePickerOptions("系統企劃書.md").startIn, undefined);
+  assert.equal(exportSuggestedName("SVG", "a-0"), "a-0.svg");
+  assert.equal(exportSuggestedName("Markdown", "a0"), "a0.md");
+  assert.equal(exportSuggestedName("zip", "a0"), "a0.zip");
+  assert.equal(IMGS_FOLDER_NAME, "imgs");
+  assert.equal(exportUsesImgsFolder("SVG"), true);
+  assert.equal(exportUsesImgsFolder("PNG"), true);
+  assert.equal(exportUsesImgsFolder("DOT"), true);
+  assert.equal(exportUsesImgsFolder("Graphviz"), true);
+  assert.equal(exportUsesImgsFolder("Markdown"), false);
+  assert.equal(exportUsesImgsFolder("zip"), false);
+  assert.equal(exportUsesImgsFolder("本層 YAML"), false);
+});
+
+test("取得工作目錄權限後會先檢查 imgs，沒有才建立", async () => {
+  const created: string[] = [];
+  const missing = {
+    async resolve() {
+      return ["專案.yaml"];
+    },
+    async getDirectoryHandle(name: string, options?: { create?: boolean }) {
+      if (name !== "imgs") throw new DOMException("missing", "NotFoundError");
+      if (!options?.create) throw new DOMException("missing", "NotFoundError");
+      created.push(name);
+      return { name, kind: "directory" };
+    },
+  } as unknown as FileSystemDirectoryHandle;
+  const file = { name: "專案.yaml", kind: "file" } as FileSystemFileHandle;
+  assert.equal(await directoryContainingFile(missing, file), missing);
+  assert.equal(await imgsDirectoryExists(missing), false);
+  const made = await ensureImgsDirectory(missing);
+  assert.equal(made?.name, "imgs");
+  assert.deepEqual(created, ["imgs"]);
+
+  const existing = {
+    async getDirectoryHandle(name: string, options?: { create?: boolean }) {
+      if (options?.create) created.push("recreated");
+      return { name, kind: "directory" };
+    },
+  } as unknown as FileSystemDirectoryHandle;
+  assert.equal(await imgsDirectoryExists(existing), true);
+  const kept = await ensureImgsDirectory(existing);
+  assert.equal(kept?.name, "imgs");
+  assert.deepEqual(created, ["imgs"]);
+});
+
+test("另存 Markdown 時可把同批 SVG 嵌進文件", () => {
+  const files: [string, string][] = [
+    ["a0.md", "![A0](./imgs/a0.svg)\n"],
+    ["imgs/a0.svg", "<svg></svg>"],
+  ];
+  const embedded = embedCompanionImages(files);
+  assert.match(embedded, /data:image\/svg\+xml/);
+  assert.doesNotMatch(embedded, /\.\/imgs\/a0\.svg/);
+  assert.equal(payloadForSavedName([["a0.svg", "<svg/>"]], "a0.svg"), "<svg/>");
+  assert.match(String(payloadForSavedName(files, "a0.md")), /data:image\/svg\+xml/);
 });
