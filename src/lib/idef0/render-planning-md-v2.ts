@@ -141,7 +141,7 @@ export function renderPlanningTemplate2(
 
   function diagram(label: string) {
     out(
-      `![${label} ${label === "A-0" ? "系統黑箱" : "功能分解圖"}](./imgs/${layerBaseName(label)}.svg)`
+      `![${label} ${label === "A-0" ? "系統概觀" : "作業分解圖"}](./imgs/${layerBaseName(label)}.svg)`
     );
   }
 
@@ -172,7 +172,7 @@ export function renderPlanningTemplate2(
       } 項尚未再分解。`
     );
   } else {
-    out("目前已建立系統黑箱，尚未分解作業。");
+    out("目前已建立系統概觀，尚未分解作業。");
   }
   for (const key of ["audience", "benefit", "scope"] as const) {
     if (meta[key]) out(`**${PLAN_LABELS[key]}**　${clean(meta[key])}`);

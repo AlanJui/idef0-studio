@@ -1522,7 +1522,7 @@ export function Idef0Studio() {
             </button>
             <b className="wb-title">
               {diagram.node} ·{" "}
-              {diagram.node === "A-0" ? "系統黑箱" : "功能分解"}
+              {diagram.node === "A-0" ? "系統概觀" : "作業分解"}
             </b>
             <button type="button" onClick={() => zoomBy(1 / 1.2)}>
               −

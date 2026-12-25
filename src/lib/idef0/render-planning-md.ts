@@ -268,7 +268,7 @@ export function renderPlanningDocument(model: Idef0Model): string {
     lines.push("");
   }
 
-  lines.push("## 3. 功能分解");
+  lines.push("## 3. 作業分解");
   lines.push("");
   if (nodes.filter((node) => node !== "A-0").length === 0) {
     lines.push("目前尚未分解子功能。模型只有 A-0 黑箱。");
@@ -421,7 +421,7 @@ export function renderPlanningDocument(model: Idef0Model): string {
   lines.push("## 7. 模型完整度");
   lines.push("");
   if (gaps.length === 0) {
-    lines.push("目前模型已記載系統目的、A-0 邊界與功能分解。未列出的 ICOM 欄位維持「尚未列出」。");
+    lines.push("目前模型已記載系統目的、A-0 邊界與作業分解。未列出的 ICOM 欄位維持「尚未列出」。");
   } else {
     lines.push("下列項目在目前模型中尚未記載，企劃書僅能依既有內容撰寫：");
     lines.push("");

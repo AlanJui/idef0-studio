@@ -480,7 +480,7 @@ test("範例模型可產生繁中系統企劃書，且只使用模型既有內�
   assert.match(markdown, /## 2\. 系統邊界/);
   assert.match(markdown, /詩詞漢字文檔（.txt檔案）/);
   assert.match(markdown, /閩音詩詞MV影片（\.mp4檔案）/);
-  assert.match(markdown, /## 3\. 功能分解/);
+  assert.match(markdown, /## 3\. 作業分解/);
   assert.match(markdown, /A1 製作漢字標音網頁/);
   assert.match(markdown, /A2 製作閩南話誦讀語音/);
   assert.match(markdown, /A1 → A2：漢字標音網頁（\.html 檔案）/);
@@ -574,18 +574,18 @@ test("範本二依上傳企劃書範本產生表格、圖檔與檢核清單", ()
   assert.match(markdown, /## 1\. 企劃摘要/);
   assert.match(markdown, /系統接收「詩詞漢字文檔」，交付「閩音詩詞MV影片」。/);
   assert.match(markdown, /第一層包含 4 項作業。全案共 10 項子功能，其中 8 項尚未再分解。/);
-  assert.match(markdown, /!\[A-0 系統黑箱\]\(\.\/imgs\/a-0\.svg\)/);
+  assert.match(markdown, /!\[A-0 系統概觀\]\(\.\/imgs\/a-0\.svg\)/);
   assert.match(markdown, /\| I1 \| 輸入 \| 詩詞漢字文檔 \| .txt檔案 \|/);
   assert.match(markdown, /\| C1 \| 控制 \| 漢字標音轉換指引 \| 作業指導書 \|/);
   assert.match(markdown, /## 3\. 功能架構與資訊流/);
-  assert.match(markdown, /!\[A0 功能分解圖\]\(\.\/imgs\/a0\.svg\)/);
-  assert.match(markdown, /!\[A2 功能分解圖\]\(\.\/imgs\/a2\.svg\)/);
+  assert.match(markdown, /!\[A0 作業分解圖\]\(\.\/imgs\/a0\.svg\)/);
+  assert.match(markdown, /!\[A2 作業分解圖\]\(\.\/imgs\/a2\.svg\)/);
   assert.match(markdown, /\| A1 \| 漢字標音網頁 \| \.html 檔案 \| A2 \| 輸入 \|/);
   assert.match(markdown, /#### A4　製作閩音詩詞MV影片/);
   assert.match(markdown, /\*\*執行階段與時程\*\*　待確認/);
   assert.match(markdown, /- \[ \] O1　確認A4能產出「閩音詩詞MV影片」，並核對交付格式為 \.mp4檔案。/);
   assert.match(markdown, /a300\.py/);
-  assert.match(markdown, /!\[A1 功能分解圖\]\(\.\/imgs\/a1\.svg\)/);
+  assert.match(markdown, /!\[A1 作業分解圖\]\(\.\/imgs\/a1\.svg\)/);
   assert.doesNotMatch(markdown, /```dot/);
   assert.doesNotMatch(markdown, /## 附錄/);
 
@@ -606,7 +606,7 @@ test("範本二在空白模型仍可產生企劃書", () => {
     date: new Date(2026, 11, 21),
   });
   assert.match(markdown, /^# 《新系統》系統企劃書/m);
-  assert.match(markdown, /目前已建立系統黑箱，尚未分解作業。/);
+  assert.match(markdown, /目前已建立系統概觀，尚未分解作業。/);
   assert.match(markdown, /尚無子圖。/);
   assert.match(markdown, /尚未定義系統輸出，請先確認交付項目。/);
 });
@@ -915,7 +915,7 @@ test("範本二會列入再分解的子圖", () => {
     date: new Date(2026, 11, 21),
   });
   assert.match(markdown, /### A1　製作漢字標音網頁/);
-  assert.match(markdown, /!\[A1 功能分解圖\]\(\.\/imgs\/a1\.svg\)/);
+  assert.match(markdown, /!\[A1 作業分解圖\]\(\.\/imgs\/a1\.svg\)/);
   assert.match(markdown, /A11/);
 });
 
