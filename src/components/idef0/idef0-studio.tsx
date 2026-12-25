@@ -24,7 +24,6 @@ import {
   exportUsesImgsFolder,
   payloadForSavedName,
   pickSaveFile,
-  WORK_PICKER_ID,
   workPickerStart,
   writeFileHandle,
 } from "@/lib/idef0/save-as";
@@ -859,35 +858,6 @@ export function Idef0Studio() {
     return currentWorkStart();
   }
 
-  async function ensureImageSaveDirectory(): Promise<FileSystemDirectoryHandle | null> {
-    if (imgsFolderRef.current) return imgsFolderRef.current;
-    let workDir = await directoryContainingFile(folder, workAnchor);
-    if (!workDir) {
-      if (!canPickDirectory()) return null;
-      try {
-        workDir =
-          (await window.showDirectoryPicker?.({
-            mode: "readwrite",
-            id: WORK_PICKER_ID,
-            startIn: currentWorkStart(),
-          })) ?? null;
-      } catch (error) {
-        if (error instanceof DOMException && error.name === "AbortError") return null;
-        throw error;
-      }
-      if (!workDir) return null;
-      setFolder(workDir);
-      try {
-        await folderStore("write", workDir);
-      } catch {
-        // Directory can still be used for this session.
-      }
-    }
-    const imgs = await ensureImgsDirectory(workDir);
-    imgsFolderRef.current = imgs;
-    return imgs;
-  }
-
   async function rememberSwitchHandle(handle: FileSystemFileHandle) {
     setWorkAnchor(handle);
     try {
@@ -903,13 +873,7 @@ export function Idef0Studio() {
     data: Blob | string,
   ): Promise<"saved" | "cancelled" | "downloaded"> {
     if (canSaveFilePicker()) {
-      let startIn = exportStartIn();
-      if (exportUsesImgsFolder(exportFormat) && !imgsFolderRef.current) {
-        const imgs = await ensureImageSaveDirectory();
-        if (!imgs && canPickDirectory()) return "cancelled";
-        if (imgs) startIn = imgs;
-      }
-      const handle = await pickSaveFile(suggestedName, startIn);
+      const handle = await pickSaveFile(suggestedName, exportStartIn());
       if (!handle) return "cancelled";
       await writeFileHandle(handle, data);
       setStatus(`已另存 ${handle.name}`);
@@ -925,13 +889,7 @@ export function Idef0Studio() {
     const suggestedName = exportSuggestedName(exportFormat, base);
     try {
       if (canSaveFilePicker()) {
-        let startIn = exportStartIn();
-        if (exportUsesImgsFolder(exportFormat) && !imgsFolderRef.current) {
-          const imgs = await ensureImageSaveDirectory();
-          if (!imgs && canPickDirectory()) return;
-          if (imgs) startIn = imgs;
-        }
-        const handle = await pickSaveFile(suggestedName, startIn);
+        const handle = await pickSaveFile(suggestedName, exportStartIn());
         if (!handle) return;
         let data: Blob | string;
         if (exportFormat === "Markdown") {
@@ -2243,7 +2201,7 @@ export function Idef0Studio() {
                 <li>
                   請使用可信任的簡單
                   YAML。自動暫存依瀏覽器而定，關閉前請另存。圓點是分流，弧線代表跨線不相接。I、C、O、M
-                  編號依上層排列，問號表示上層未列。密集標籤或回饋線可能交疊，可查介面清單。按「切換」開啟專案檔後，該檔所在目錄會成為工作目錄。右欄先選匯出格式，再按「匯出」，會出現另存新檔對話框。SVG、PNG、DOT 與 Graphviz 預設到工作目錄下的 imgs；其他格式預設此工作目錄。按「製作《系統企劃書》」選擇範本後按「另存新檔」，同樣預設此工作目錄。範本一存「系統企劃書.md」，內含
+                  編號依上層排列，問號表示上層未列。密集標籤或回饋線可能交疊，可查介面清單。按「切換」開啟專案檔後，該檔所在目錄會成為工作目錄。右欄先選匯出格式，再按「匯出」，會出現另存新檔對話框，預設此工作目錄。若瀏覽器已授予該工作目錄的寫入權限，SVG、PNG、DOT 與 Graphviz 會先建立 imgs 並預設到該資料夾。按「製作《系統企劃書》」選擇範本後按「另存新檔」，同樣預設此工作目錄。範本一存「系統企劃書.md」，內含
                   Graphviz
                   附錄；範本二存「系統企劃書.md」，內含表格、檢核清單與圖檔。也可下載 ZIP。右欄可匯出本層 SVG、PNG、DOT、Graphviz、Markdown + SVG
                   或本層 YAML。Graphviz
