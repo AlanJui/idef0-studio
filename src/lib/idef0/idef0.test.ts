@@ -20,6 +20,8 @@ import { SWITCH_FILE_PATTERN, SWITCH_OPEN_FILTERS, switchOpenOptions } from "./f
 import {
   embedCompanionImages,
   exportSuggestedName,
+  exportUsesImgsFolder,
+  IMGS_FOLDER_NAME,
   payloadForSavedName,
   savePickerOptions,
   WORK_PICKER_ID,
@@ -1228,6 +1230,14 @@ test("切換後的工作目錄會成為匯出與企劃書另存的預設位置",
   assert.equal(exportSuggestedName("SVG", "a-0"), "a-0.svg");
   assert.equal(exportSuggestedName("Markdown", "a0"), "a0.md");
   assert.equal(exportSuggestedName("zip", "a0"), "a0.zip");
+  assert.equal(IMGS_FOLDER_NAME, "imgs");
+  assert.equal(exportUsesImgsFolder("SVG"), true);
+  assert.equal(exportUsesImgsFolder("PNG"), true);
+  assert.equal(exportUsesImgsFolder("DOT"), true);
+  assert.equal(exportUsesImgsFolder("Graphviz"), true);
+  assert.equal(exportUsesImgsFolder("Markdown"), false);
+  assert.equal(exportUsesImgsFolder("zip"), false);
+  assert.equal(exportUsesImgsFolder("本層 YAML"), false);
 });
 
 test("另存 Markdown 時可把同批 SVG 嵌進文件", () => {

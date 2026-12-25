@@ -1,6 +1,7 @@
 import { makeZip } from "./zip";
 
 export const WORK_PICKER_ID = "idef0-workdir";
+export const IMGS_FOLDER_NAME = "imgs";
 
 export type WorkLocation = {
   anchor?: FileSystemHandle | null;
@@ -24,6 +25,38 @@ export function workPickerStart(location: WorkLocation): FileSystemHandle | unde
 export function fileExtension(name: string): string {
   const index = name.lastIndexOf(".");
   return index >= 0 ? name.slice(index).toLowerCase() : "";
+}
+
+export function exportUsesImgsFolder(format: string): boolean {
+  return format === "SVG" || format === "PNG" || format === "DOT" || format === "Graphviz";
+}
+
+export async function directoryContainingFile(
+  directory: FileSystemDirectoryHandle | null | undefined,
+  file: FileSystemFileHandle | null | undefined,
+): Promise<FileSystemDirectoryHandle | null> {
+  if (!directory) return null;
+  if (!file) return directory;
+  try {
+    const path = await directory.resolve(file);
+    return path && path.length > 0 ? directory : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function ensureImgsDirectory(
+  directory: FileSystemDirectoryHandle,
+): Promise<FileSystemDirectoryHandle | null> {
+  try {
+    return await directory.getDirectoryHandle(IMGS_FOLDER_NAME, { create: true });
+  } catch {
+    try {
+      return await directory.getDirectoryHandle(IMGS_FOLDER_NAME);
+    } catch {
+      return null;
+    }
+  }
 }
 
 export function exportSuggestedName(format: string, base: string): string {
