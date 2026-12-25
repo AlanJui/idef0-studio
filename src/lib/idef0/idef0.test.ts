@@ -101,67 +101,42 @@ test("可解析使用者提供的 MV 産生器 YAML", () => {
   );
 });
 
-test("MV 範例 A3 機制以本層通道畫出", () => {
+test("MV 範例 A3 沒有機制", () => {
   const model = loadSampleModel();
-  const grok = model.types?.find((entry) => entry.name === "Grok Bot");
-  assert.ok(grok);
+  assert.equal(model.types?.some((entry) => entry.name === "Grok Bot"), false);
   assert.equal(model.diagrams.A0.activities[2]?.id, "A3");
-  assert.equal(model.diagrams.A0.activities[2]?.mechanisms[0]?.name, "漢字標音字幕輔助工具");
-  assert.equal(model.diagrams.A0.activities[2]?.mechanisms[0]?.type, grok?.id);
-  assert.equal(model.diagrams.A0.activities[2]?.mechanisms[0]?.local, true);
-  assert.equal(
-    model.diagrams["A-0"].activities[0]?.mechanisms.some((item) => item.name === "漢字標音字幕輔助工具"),
-    false,
-  );
-  const svg = renderDiagramSvg(model, "A0");
-  assert.match(svg, /A0\.M1 漢字標音字幕輔助工具 \(Grok Bot\)/);
-  assert.match(svg, />\( \)</);
-  assert.doesNotMatch(svg, /M1\.1 漢字標音字幕輔助工具/);
-  assert.doesNotMatch(svg, /M\? 漢字標音字幕輔助工具/);
+  assert.deepEqual(model.diagrams.A0.activities[2]?.mechanisms, []);
+  assert.doesNotMatch(renderDiagramSvg(model, "A0"), /漢字標音字幕輔助工具/);
   assert.doesNotMatch(renderDiagramSvg(model, "A-0"), /漢字標音字幕輔助工具/);
-  const layout = layoutDiagram(model, "A0");
-  const tunnelLabel = layout.labels.find((label) => label.text === "A0.M1 漢字標音字幕輔助工具 (Grok Bot)");
-  const tunnelArrow = layout.arrows.find((arrow) => arrow.tunnel && arrow.id.includes("漢字標音字幕輔助工具"));
-  assert.ok(tunnelLabel);
-  assert.ok(tunnelArrow);
-  assert.equal(tunnelLabel!.anchor, "middle");
-  assert.equal(tunnelLabel!.x, tunnelArrow!.points[0]?.x);
-  assert.equal(
-    analyzeCurrent(model, "A0").issues.some((issue) => issue.msg.includes("漢字標音字幕輔助工具")),
-    false,
-  );
-  assert.equal(
-    verifyCurrent(model, "A0").some((issue) => issue.code === "boundary-ok"),
-    true,
-  );
   const dumped = dumpProjectYaml(model);
-  assert.match(dumped, /name: 漢字標音字幕輔助工具/);
-  assert.match(dumped, /local: true/);
-  assert.match(dumped, /name: Grok Bot/);
-  const roundtrip = projectToModel(parseProjectTree(dumped));
-  assert.equal(roundtrip.diagrams.A0.activities[2]?.mechanisms[0]?.local, true);
-  assert.match(renderDiagramSvg(roundtrip, "A0"), /A0\.M1 漢字標音字幕輔助工具 \(Grok Bot\)/);
+  assert.doesNotMatch(dumped, /Grok Bot/);
+  assert.doesNotMatch(dumped, /漢字標音字幕輔助工具/);
+  assert.doesNotMatch(dumped, /local: true/);
 });
 
 test("介面清單 HTML 含本層表格與關閉", () => {
   const html = interfaceListHtml(layerInterfaceView(loadSampleModel(), "A1"));
   assert.match(html, /本層介面清單/);
   assert.match(html, /關閉/);
-  assert.match(html, /a100\.py/);
+  assert.match(html, /a300\.py/);
+  assert.match(html, /漢字標音工具/);
   assert.match(html, /作業與 ICOM/);
 });
 
-test("MV 範例 A1 分支標籤靠左對齊", () => {
+test("MV 範例 A1 機制依 YAML 畫出", () => {
   const model = loadSampleModel();
+  assert.equal(model.diagrams.A1.activities[0]?.mechanisms[0]?.code, "M1");
+  assert.equal(model.diagrams.A1.activities[1]?.mechanisms[0]?.name, "a300.py");
+  assert.equal(model.diagrams.A1.activities[1]?.mechanisms[0]?.branch, undefined);
+  assert.equal(model.diagrams.A1.activities[2]?.mechanisms[0]?.name, "a400.py");
+  assert.equal(model.diagrams.A1.activities[2]?.mechanisms[1]?.name, "c200.py");
   const svg = renderDiagramSvg(model, "A1");
-  assert.match(svg, /M1\.1 a100\.py \(App\)/);
-  assert.match(svg, /M1\.2 a300\.py \(App\)/);
-  assert.match(svg, /M1\.3 a400\.py \(App\)/);
-  assert.match(svg, /M1\.4 c200\.py \(App\)/);
-  const layout = layoutDiagram(model, "A1");
-  const branchLabels = layout.labels.filter((label) => /^M1\.[1-4] /.test(label.text));
-  assert.equal(branchLabels.length, 4);
-  assert.ok(branchLabels.every((label) => label.anchor === "start"));
+  assert.match(svg, /M1 漢字標音工具 \(App\)/);
+  assert.match(svg, /M\? a300\.py \(App\)/);
+  assert.match(svg, /M\? a400\.py \(App\)/);
+  assert.match(svg, /M\? c200\.py \(App\)/);
+  assert.doesNotMatch(svg, /M1\.[1-4] /);
+  assert.doesNotMatch(svg, /a100\.py/);
 });
 
 test("專案 YAML 匯出會寫入 process id", () => {
@@ -327,8 +302,8 @@ test("可輸出 Graphviz 四向埠與 Mermaid 語法", () => {
   const dot = renderDiagramDot(model, "A0");
   assert.match(dot, /A1:e -> A2:w/);
   assert.match(dot, /EXT_MECH_0 -> A1:s/);
-  assert.match(dot, /EXT_MECH_3 -> A3:s/);
-  assert.match(dot, /EXT_MECH_4 -> A4:s/);
+  assert.match(dot, /EXT_MECH_3 -> A4:s/);
+  assert.doesNotMatch(dot, /EXT_MECH_\d+ -> A3:s/);
   assert.match(dot, /color="#9ec9d6"/);
   assert.match(dot, /color="#7dcea0"/);
   const mermaid = renderDiagramMermaid(model, "A-0");
