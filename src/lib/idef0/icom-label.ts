@@ -3,6 +3,7 @@ import { ICOM_SHORT, type IcomItem, type IcomKind } from "./types";
 
 /** Workbench name text, matching the reference figures' type punctuation. */
 export function workbenchItemName(item: IcomItem, kind?: IcomKind): string {
+  void kind; // Keep the caller signature while all ICOM kinds share one format.
   const name = item.name.trim();
   const type = item.type.trim();
   if (!name) return type;

@@ -171,12 +171,18 @@ export function normalizeProjectNode(raw: RawActivity, depth = 0): ProjectNode {
 
 function asTypes(raw: unknown): NonNullable<ProjectNode["types"]> {
   if (!Array.isArray(raw)) return [];
+  const ids = new Set<string>();
+  const names = new Set<string>();
   return raw.flatMap((entry) => {
     if (!entry || typeof entry !== "object") return [];
     const item = entry as { id?: unknown; name?: unknown };
     const id = String(item.id ?? "").trim();
     const name = String(item.name ?? "").trim();
     if (!id || !name) return [];
+    if (ids.has(id)) throw new Error(`型態編號重複：${id}`);
+    if (names.has(name)) throw new Error(`型態名稱重複：${name}`);
+    ids.add(id);
+    names.add(name);
     return [{ id, name }];
   });
 }
@@ -293,33 +299,26 @@ export function parseImportedYaml(files: { name: string; text: string }[]): Idef
     file,
     data: parseYamlDocument(file.text),
   }));
-  const projects = parsed.filter(({ data }) => looksLikeProject(data));
-  const contexts = parsed.filter(
-    ({ data }) => !looksLikeProject(data) && (looksLikeAMinus0(data) || data.A_minus_0)
-  );
-  const children = parsed.filter(
-    ({ data }) => looksLikeA0(data) && !looksLikeProject(data) && typeof data.name !== "string"
-  );
-  const combined = parsed.filter(({ data }) => looksLikeCombined(data));
-
-  if (combined.length === 1 && parsed.length === 1) {
-    return parseCombinedModel(combined[0].file.text);
-  }
-  if (projects.length === 1 && parsed.length === 1) {
-    return projectToModel(parseProjectTree(projects[0].file.text));
+  const full = parsed.find(({ data }) => looksLikeCombined(data) || looksLikeProject(data));
+  if (full) {
+    if (parsed.length > 1) {
+      throw new Error(`請單獨匯入完整專案「${full.file.name}」，避免忽略其他檔案。`);
+    }
+    return looksLikeCombined(full.data)
+      ? parseCombinedModel(full.file.text)
+      : projectToModel(parseProjectTree(full.file.text));
   }
 
   const model = createBlankModel();
-  let sawContext = false;
-  let sawChild = false;
+  const sources = new Map<string, string>();
+  function registerLayer(node: string, filename: string) {
+    if (sources.has(node)) {
+      throw new Error(`圖層 ${node} 重複：「${sources.get(node)}」與「${filename}」。`);
+    }
+    sources.set(node, filename);
+  }
 
   for (const { file, data } of parsed) {
-    if (looksLikeCombined(data)) {
-      return parseCombinedModel(file.text);
-    }
-    if (looksLikeProject(data)) {
-      return projectToModel(parseProjectTree(file.text));
-    }
     if (looksLikeA0(data) && typeof data.name !== "string") {
       const nodeGuess = /a-?0/i.test(file.name)
         ? "A0"
@@ -328,14 +327,15 @@ export function parseImportedYaml(files: { name: string; text: string }[]): Idef
           : "A0";
       const node = nodeGuess === "A-0" ? "A0" : nodeGuess === "A0" ? "A0" : nodeGuess;
       const diagram = parseDecompositionYaml(file.text, node === "A0" ? "A0" : node);
+      registerLayer(diagram.node, file.name);
       model.diagrams[diagram.node] = diagram;
-      if (!sawContext) {
+      if (!sources.has("A-0")) {
         model.systemName = diagram.title || model.systemName;
       }
-      sawChild = true;
       continue;
     }
     if (looksLikeAMinus0(data) || data.A_minus_0) {
+      registerLayer("A-0", file.name);
       const parsedContext = parseAMinus0Yaml(file.text);
       model.systemName = parsedContext.systemName;
       model.description = parsedContext.description;
@@ -346,16 +346,12 @@ export function parseImportedYaml(files: { name: string; text: string }[]): Idef
         title: parsedContext.activity.name || parsedContext.systemName,
         activities: [parsedContext.activity],
       };
-      sawContext = true;
       continue;
     }
     throw new Error(`無法辨識 ${file.name} 的 YAML 結構。`);
   }
 
-  void contexts;
-  void children;
-
-  if (!sawContext && sawChild) {
+  if (!sources.has("A-0")) {
     const a0 = model.diagrams.A0;
     const context = emptyActivity("A0", 0, model.systemName);
     model.diagrams["A-0"] = {

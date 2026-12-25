@@ -1,0 +1,41 @@
+name: 訂單處理
+types:
+  - { id: 1, name: 訂單資料 }
+  - { id: 2, name: 作業規範 }
+  - { id: 3, name: 人員 }
+inputs:
+  - { name: 原始訂單, type: "1" }
+outputs:
+  - { name: 已確認訂單, type: "1" }
+controls:
+  - { name: 審核規則, type: "2" }
+mechanisms:
+  - { name: 承辦人, type: "3" }
+process:
+  - id: A1
+    name: 登錄訂單
+    inputs: [I1]
+    controls: [C1]
+    mechanisms: [M1]
+    outputs:
+      - { name: 已登錄訂單, type: "1" }
+    process:
+      - id: A11
+        name: 核對訂單
+        inputs: [I1]
+        controls: [C1]
+        mechanisms: [M1]
+        outputs:
+          - { name: 核對完成的訂單, type: "1" }
+      - id: A12
+        name: 登錄資料
+        inputs: [A11.O1]
+        controls: [C1]
+        mechanisms: [M1]
+        outputs: [O1]
+  - id: A2
+    name: 確認訂單
+    inputs: [A1.O1]
+    controls: [C1]
+    mechanisms: [M1]
+    outputs: [O1]

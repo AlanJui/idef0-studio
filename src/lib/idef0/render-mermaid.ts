@@ -19,7 +19,7 @@ function mmd(value: string): string {
   return value.replaceAll('"', "'");
 }
 
-export function defaultMermaidDirection(node: string, _activityCount: number): MermaidDirection {
+export function defaultMermaidDirection(node: string): MermaidDirection {
   return node === "A-0" ? "LR" : "TD";
 }
 
@@ -290,7 +290,7 @@ export function renderDiagramMermaid(
 ): string {
   model = withResolvedIcom(model);
   const diagram = model.diagrams[node];
-  const dir = direction ?? defaultMermaidDirection(node, diagram?.activities.length ?? 0);
+  const dir = direction ?? defaultMermaidDirection(node);
   if (!diagram) return "flowchart TB\n";
 
   const isContext = node === "A-0" || diagram.activities.length === 1;

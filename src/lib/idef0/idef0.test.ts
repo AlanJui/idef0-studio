@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -1260,4 +1261,47 @@ test("另存 Markdown 時可把同批 SVG 嵌進文件", () => {
   assert.doesNotMatch(embedded, /\.\/imgs\/a0\.svg/);
   assert.equal(payloadForSavedName([["a0.svg", "<svg/>"]], "a0.svg"), "<svg/>");
   assert.match(String(payloadForSavedName(files, "a0.md")), /data:image\/svg\+xml/);
+});
+
+function exampleYaml(name: string) {
+  return readFileSync(new URL(`../../../examples/idef0/${name}.yaml`, import.meta.url), "utf8");
+}
+
+test("MV 內建範例與發行檔內容一致", () => {
+  assert.equal(SAMPLE_MV_YAML.trim(), exampleYaml("mv").trim());
+});
+
+test("入門專案匯入再儲存保留子圖與流程參照", () => {
+  const model = parseImportedYaml([{ name: "minimal.yaml", text: exampleYaml("minimal") }]);
+  const saved = dumpProjectYaml(model);
+  const reopened = projectToModel(parseProjectTree(saved));
+  assert.equal(reopened.diagrams.A1.activities[0].id, "A11");
+  assert.equal(reopened.diagrams.A0.activities[1].inputs[0].code, "A1.O1");
+  assert.equal(reopened.diagrams.A1.activities[1].outputs[0].code, "O1");
+  assert.deepEqual(verifyModel(reopened).filter((issue) => issue.severity !== "ok"), []);
+  assert.equal(dumpProjectYaml(reopened), saved);
+});
+
+test("完整專案禁止與其他檔案混合匯入", () => {
+  const project = { name: "完整.yaml", text: exampleYaml("minimal") };
+  const layer = { name: "A-0.yaml", text: "name: 範例\ninputs: []" };
+  for (const files of [[project, layer], [layer, project], [project, project]]) {
+    assert.throws(() => parseImportedYaml(files), /單獨匯入.*完整.yaml/);
+  }
+});
+
+test("分層匯入拒絕重複圖層並指出檔名", () => {
+  for (const [node, text] of [
+    ["A-0", "name: 範例\ninputs: []"],
+    ["A0", "diagram: 範例\nprocess: [{ name: 登錄 }]"],
+  ]) {
+    assert.throws(() => parseImportedYaml([{ name: "甲.yaml", text }, { name: "乙.yaml", text }]),
+      new RegExp(node + " 重複.*甲.yaml.*乙.yaml"));
+  }
+});
+
+test("完整專案拒絕重複的型態編號或名稱", () => {
+  const prefix = "name: 範例\nprocess: []\ntypes:\n  - { id: 1, name: 文件 }\n  - ";
+  assert.throws(() => parseProjectTree(prefix + '{ id: "1", name: 人員 }'), /型態編號重複：1/);
+  assert.throws(() => parseProjectTree(prefix + "{ id: 2, name: 文件 }"), /型態名稱重複：文件/);
 });
