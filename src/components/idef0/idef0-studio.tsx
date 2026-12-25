@@ -14,7 +14,16 @@ import {
   folderStore,
   pickSwitchFile,
   putFiles,
+  workAnchorStore,
 } from "@/lib/idef0/folder";
+import {
+  canSaveFilePicker,
+  exportSuggestedName,
+  payloadForSavedName,
+  pickSaveFile,
+  workPickerStart,
+  writeFileHandle,
+} from "@/lib/idef0/save-as";
 import { interfaceListHtml } from "@/lib/idef0/interface-window";
 import {
   currentLayerFiles,
@@ -267,7 +276,6 @@ export function Idef0Studio() {
     | "folder"
     | "proposal"
     | "new"
-    | "export"
     | "types"
     | "add"
   >(null);
@@ -282,6 +290,7 @@ export function Idef0Studio() {
   const [importOpen, setImportOpen] = useState(false);
   const [sourceText, setSourceText] = useState("");
   const [folder, setFolder] = useState<FileSystemDirectoryHandle | null>(null);
+  const [workAnchor, setWorkAnchor] = useState<FileSystemFileHandle | null>(null);
   const [folderInfo, setFolderInfo] = useState("");
   const [plan, setPlan] = useState<ProposalMeta>({});
   const [planStatus, setPlanStatus] = useState("");
@@ -401,6 +410,11 @@ export function Idef0Studio() {
     void folderStore("read")
       .then((handle) => {
         if (handle?.kind === "directory") setFolder(handle);
+      })
+      .catch(() => undefined);
+    void workAnchorStore("read")
+      .then((handle) => {
+        if (handle?.kind === "file") setWorkAnchor(handle);
       })
       .catch(() => undefined);
   }, []);
@@ -822,12 +836,73 @@ export function Idef0Studio() {
     setContextMenu(null);
   }
 
-  async function exportCurrent() {
-    if (!guardDirty()) return;
-    const base = layerBaseName(diagram.node);
+  function currentWorkStart() {
+    return workPickerStart({ anchor: workAnchor, directory: folder });
+  }
+
+  async function rememberSwitchHandle(handle: FileSystemFileHandle) {
+    setWorkAnchor(handle);
     try {
+      await workAnchorStore("write", handle);
+    } catch {
+      // The file handle can still start later Save As dialogs in this session.
+    }
+  }
+
+  async function saveExportPayload(
+    suggestedName: string,
+    data: Blob | string,
+  ): Promise<"saved" | "cancelled" | "downloaded"> {
+    if (canSaveFilePicker()) {
+      const handle = await pickSaveFile(suggestedName, currentWorkStart());
+      if (!handle) return "cancelled";
+      await writeFileHandle(handle, data);
+      setStatus(`已另存 ${handle.name}`);
+      return "saved";
+    }
+    downloadBlob(suggestedName, data);
+    setStatus(`已下載 ${suggestedName}`);
+    return "downloaded";
+  }
+
+  async function exportCurrent() {
+    const base = layerBaseName(diagram.node);
+    const suggestedName = exportSuggestedName(exportFormat, base);
+    try {
+      if (canSaveFilePicker()) {
+        const handle = await pickSaveFile(suggestedName, currentWorkStart());
+        if (!handle) return;
+        let data: Blob | string;
+        if (exportFormat === "Markdown") {
+          data = payloadForSavedName(
+            currentLayerFiles(model, diagram.node),
+            handle.name,
+          );
+        } else if (exportFormat === "zip") {
+          data = makeZip(currentLayerFiles(model, diagram.node));
+        } else if (exportFormat === "SVG") {
+          data = svg;
+        } else if (exportFormat === "PNG") {
+          data = await svgToPngBlob(svg);
+        } else if (exportFormat === "本層 YAML") {
+          data = layerYaml(model, diagram.node);
+        } else if (exportFormat === "DOT") {
+          data = layerDot(model, diagram.node);
+        } else if (exportFormat === "Graphviz") {
+          data = layerGraphviz(model, diagram.node);
+        } else {
+          data = svg;
+        }
+        await writeFileHandle(handle, data);
+        setStatus(`已另存 ${handle.name}`);
+        return;
+      }
       if (exportFormat === "Markdown") {
-        await deliver(currentLayerFiles(model, diagram.node));
+        downloadBlob(
+          `${base}.zip`,
+          makeZip(currentLayerFiles(model, diagram.node)),
+        );
+        setStatus(`已下載 ${base}.zip`);
         return;
       }
       if (exportFormat === "zip") {
@@ -839,7 +914,8 @@ export function Idef0Studio() {
         return;
       }
       if (exportFormat === "SVG") {
-        await deliver([[`${base}.svg`, svg]]);
+        downloadBlob(`${base}.svg`, svg, "image/svg+xml;charset=utf-8");
+        setStatus(`已下載 ${base}.svg`);
         return;
       }
       if (exportFormat === "PNG") {
@@ -849,15 +925,18 @@ export function Idef0Studio() {
         return;
       }
       if (exportFormat === "本層 YAML") {
-        await deliver([[`${base}.yaml`, layerYaml(model, diagram.node)]]);
+        downloadBlob(`${base}.yaml`, layerYaml(model, diagram.node));
+        setStatus(`已下載 ${base}.yaml`);
         return;
       }
       if (exportFormat === "DOT") {
-        await deliver([[`${base}.dot`, layerDot(model, diagram.node)]]);
+        downloadBlob(`${base}.dot`, layerDot(model, diagram.node));
+        setStatus(`已下載 ${base}.dot`);
         return;
       }
       if (exportFormat === "Graphviz") {
-        await deliver([[`${base}.dot`, layerGraphviz(model, diagram.node)]]);
+        downloadBlob(`${base}.dot`, layerGraphviz(model, diagram.node));
+        setStatus(`已下載 ${base}.dot`);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "匯出失敗");
@@ -897,12 +976,13 @@ export function Idef0Studio() {
       return;
     }
     try {
-      const picked = await pickSwitchFile();
+      const picked = await pickSwitchFile(currentWorkStart());
       if (!picked) return;
       if (!picked.text.trim()) {
         setError(`無法開啟 ${picked.name}，目前專案仍保持開啟。`);
         return;
       }
+      await rememberSwitchHandle(picked.handle);
       await openProjectYaml(picked.name, picked.text);
     } catch (err) {
       setError(
@@ -979,8 +1059,10 @@ export function Idef0Studio() {
       });
       if (!handle) return;
       setFolder(handle);
+      setWorkAnchor(null);
       try {
         await folderStore("write", handle);
+        await workAnchorStore("write", null);
         setFolderInfo("已設定工作目錄。");
       } catch {
         setFolderInfo("本次可用，但瀏覽器無法記住此目錄。");
@@ -996,8 +1078,10 @@ export function Idef0Studio() {
 
   async function forgetFolder() {
     setFolder(null);
+    setWorkAnchor(null);
     try {
       await folderStore("write", null);
+      await workAnchorStore("write", null);
       setFolderInfo("已取消指定，原有檔案仍保留。");
     } catch {
       setFolderInfo("本次已取消指定，無法清除儲存的設定。");
@@ -1045,32 +1129,26 @@ export function Idef0Studio() {
       return;
     }
     try {
-      let dir = folder;
-      if (!dir) {
-        if (!canPickDirectory()) {
-          setPlanStatus("此環境無法指定目錄，請改用「下載 ZIP（含圖）」。");
+      const suggestedName =
+        planTemplate === "2" ? "系統企劃書.md" : PLANNING_DOCUMENT_FILENAME;
+      if (canSaveFilePicker()) {
+        const handle = await pickSaveFile(suggestedName, currentWorkStart());
+        if (!handle) {
+          setPlanStatus("已取消。");
           return;
         }
-        dir =
-          (await window.showDirectoryPicker?.({
-            mode: "readwrite",
-            id: "idef0-work",
-          })) ?? null;
-        if (!dir) return;
-        setFolder(dir);
-        try {
-          await folderStore("write", dir);
-        } catch {
-          // Directory can still be used for this session.
-        }
+        await writeFileHandle(handle, payloadForSavedName(files, handle.name));
+        setPlanStatus(`已另存 ${handle.name}`);
+        setStatus(`已另存 ${handle.name}`);
+        return;
       }
-      if (await putFiles(dir, files)) {
-        setPlanStatus(
-          `已寫入 ${dir.name} ／ ${files[0][0]} 及 ${files.length - 1} 張 SVG。`,
-        );
-      } else {
-        setPlanStatus("已取消覆寫。");
-      }
+      const fallbackName = files.length > 1 ? "系統企劃書.zip" : suggestedName;
+      const result = await saveExportPayload(
+        fallbackName,
+        files.length > 1 ? makeZip(files) : files[0][1],
+      );
+      if (result === "cancelled") setPlanStatus("已取消。");
+      else setPlanStatus(`已下載 ${fallbackName}`);
     } catch (err) {
       const name = err instanceof DOMException ? err.name : "";
       setPlanStatus(
@@ -1278,18 +1356,19 @@ export function Idef0Studio() {
         />
         <button
           type="button"
-          className="go"
           onClick={() => {
             if (!guardDirty()) return;
-            setFolderInfo(
-              canPickDirectory()
-                ? ""
-                : "目前的預覽或瀏覽器可能無法選取目錄。請下載後用 Chrome 或 Edge 開啟，或下載 ZIP。",
+            setPlan(model.proposal ?? {});
+            setPlanStatus(
+              workAnchor || folder
+                ? "另存新檔時會開啟目前工作目錄。"
+                : "另存新檔時可選擇目錄與檔名，或直接下載 ZIP。",
             );
-            setModal("export");
+            setPlanText("");
+            setModal("proposal");
           }}
         >
-          匯出
+          製作《系統企劃書》
         </button>
         <button
           type="button"
@@ -1313,22 +1392,6 @@ export function Idef0Studio() {
           }}
         >
           編輯 YAML
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (!guardDirty()) return;
-            setPlan(model.proposal ?? {});
-            setPlanStatus(
-              folder
-                ? `目前目錄　${folder.name}`
-                : "寫入時可選取資料夾，或直接下載 ZIP。",
-            );
-            setPlanText("");
-            setModal("proposal");
-          }}
-        >
-          製作《系統企劃書》
         </button>
         <button type="button" onClick={() => setModal("help")}>
           使用說明
@@ -2117,15 +2180,12 @@ export function Idef0Studio() {
                 <li>
                   請使用可信任的簡單
                   YAML。自動暫存依瀏覽器而定，關閉前請另存。圓點是分流，弧線代表跨線不相接。I、C、O、M
-                  編號依上層排列，問號表示上層未列。密集標籤或回饋線可能交疊，可查介面清單。按「匯出」選擇文件範本與存檔目錄路徑：範本一下載「系統企劃書.md」，內含
+                  編號依上層排列，問號表示上層未列。密集標籤或回饋線可能交疊，可查介面清單。按「切換」開啟專案檔後，該檔所在目錄會成為工作目錄。右欄先選匯出格式，再按「匯出」，會出現另存新檔對話框，預設目錄即此工作目錄。按「製作《系統企劃書》」選擇範本後按「另存新檔」，同樣預設此工作目錄。範本一存「系統企劃書.md」，內含
                   Graphviz
-                  附錄；範本二下載「系統企劃書.zip」，內含表格、檢核清單與 imgs
-                  圖檔。同一對話框可匯出本層 SVG、PNG、DOT、Graphviz、Markdown + SVG
-                  或本層 YAML。按「製作《系統企劃書》」可預覽、下載 ZIP
-                  或寫入工作目錄。Graphviz
-                  會下載本層 .dot，繪圖規則與企劃書附錄相同。Markdown + SVG
-                  會在目錄建立本層 .md 並將圖存入 imgs，圖檔路徑相對於
-                  .md。若使用 ZIP，請先解壓縮。工作臺圖面的邊界輸入、輸出與機制寫成
+                  附錄；範本二存「系統企劃書.md」，內含表格、檢核清單與圖檔。也可下載 ZIP。右欄可匯出本層 SVG、PNG、DOT、Graphviz、Markdown + SVG
+                  或本層 YAML。Graphviz
+                  會另存本層 .dot，繪圖規則與企劃書附錄相同。Markdown + SVG
+                  另存本層 .md；若另存為 ZIP，圖檔會放在 imgs。若使用 ZIP，請先解壓縮。工作臺圖面的邊界輸入、輸出與機制寫成
                   I1 名稱，控制寫成 C1 名稱。內部流只寫名稱。
                 </li>
                 <li>
@@ -2183,74 +2243,6 @@ export function Idef0Studio() {
               >
                 建立
               </button>
-            </>
-          ) : null}
-          {modal === "export" ? (
-            <>
-              <h2>匯出</h2>
-              <label className="plan-template">
-                文件範本
-                <select
-                  aria-label="文件範本"
-                  value={planTemplate}
-                  onChange={(event) =>
-                    setPlanTemplate(event.target.value === "2" ? "2" : "1")
-                  }
-                >
-                  <option value="1">範本一</option>
-                  <option value="2">範本二</option>
-                </select>
-              </label>
-              <h3>存檔目錄路徑</h3>
-              <p>
-                目前位置　<b>{folder?.name || "尚未選取"}</b>
-              </p>
-              <button
-                type="button"
-                className="go"
-                onClick={() => void chooseFolder()}
-              >
-                選擇資料夾
-              </button>{" "}
-              {folder ? (
-                <button type="button" onClick={() => void forgetFolder()}>
-                  取消指定
-                </button>
-              ) : null}
-              <p className="wb-warn">{folderInfo}</p>
-              <p>
-                瀏覽器只顯示資料夾名稱。在 Windows 資料夾選擇視窗按 Alt + D，貼上完整路徑後選取該資料夾。
-              </p>
-              <hr />
-              <h3>本層匯出</h3>
-              <label className="plan-template">
-                格式
-                <select
-                  aria-label="本層匯出格式"
-                  value={exportFormat}
-                  onChange={(event) => setExportFormat(event.target.value)}
-                >
-                  <option>SVG</option>
-                  <option>PNG</option>
-                  <option>DOT</option>
-                  <option>Graphviz</option>
-                  <option value="Markdown">Markdown + SVG</option>
-                  <option value="zip">Markdown + SVG（ZIP）</option>
-                  <option>本層 YAML</option>
-                </select>
-              </label>
-              <div className="wb-bar">
-                <button
-                  type="button"
-                  className="go"
-                  onClick={() => void exportCurrent()}
-                >
-                  匯出本層
-                </button>
-                <button type="button" className="go" onClick={downloadPlanning}>
-                  匯出企統企劃書
-                </button>
-              </div>
             </>
           ) : null}
           {modal === "folder" ? (
@@ -2314,7 +2306,7 @@ export function Idef0Studio() {
               <p>
                 彙整整個專案。請先選擇文件範本。範本一維持「系統企劃書.md」與
                 Graphviz 附錄；範本二依上傳範本產生表格、檢核清單與 imgs
-                圖檔。此處可預覽原文、下載含圖 ZIP，或寫入工作目錄。
+                圖檔。此處可預覽原文、下載含圖 ZIP，或另存新檔。
               </p>
               <label className="plan-template">
                 文件範本
@@ -2355,7 +2347,7 @@ export function Idef0Studio() {
                   className="go"
                   onClick={() => void makeProposal(1)}
                 >
-                  寫入工作目錄
+                  另存新檔
                 </button>
                 <button type="button" onClick={() => void makeProposal(2)}>
                   下載 ZIP（含圖）
