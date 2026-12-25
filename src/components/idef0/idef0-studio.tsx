@@ -258,6 +258,11 @@ function activityLabel(node: string, activity: Activity | null): string {
   return node === "A-0" ? "A0" : activity.id;
 }
 
+function workDirectoryText(folder: FileSystemDirectoryHandle | null): string {
+  const name = folder?.name?.trim();
+  return name ? name : "尚未設定工作目錄";
+}
+
 export function Idef0Studio() {
   const [model, setModel] = useState<Idef0Model>(() => loadSampleModel());
   const [node, setNode] = useState("A-0");
@@ -1325,7 +1330,9 @@ export function Idef0Studio() {
       <header className="wb-header">
         <strong className="wb-logo">IDEF0</strong>
         <b>功能解構工作臺</b>
-        <span className="wb-status">{status}</span>
+        <span className="wb-workdir" title={workDirectoryText(folder)}>
+          {workDirectoryText(folder)}
+        </span>
         <button
           type="button"
           onClick={() => {
@@ -1473,7 +1480,7 @@ export function Idef0Studio() {
           {treeButtons}
           <small>分解圖共 {totalDecompositionIssues(model)} 項提醒</small>
           <hr />
-          <h3>本圖功能</h3>
+          <h3>指定階層之細部結構</h3>
           {diagram.activities.map((activity) => (
             <button
               key={activity.id}
@@ -1496,7 +1503,7 @@ export function Idef0Studio() {
                 setModal("add");
               }}
             >
-              ＋ 新增功能
+              新增作業
             </button>
           ) : null}
           <hr />
@@ -1706,6 +1713,9 @@ export function Idef0Studio() {
             <small>● 分流　弧線跨越不相接</small>
           </div>
           <div className="wb-audit">
+            <p className="wb-status" role="status">
+              {status}
+            </p>
             <details open>
               <summary>
                 本圖檢核　
@@ -1760,7 +1770,7 @@ export function Idef0Studio() {
         <article className="wb-edit">
           {selected ? (
             <>
-              <b>{activityLabel(diagram.node, selected)}　作業定義</b>
+              <b>{activityLabel(diagram.node, selected)}　名稱</b>
               <h3>功能名稱</h3>
               <input
                 id="name"
