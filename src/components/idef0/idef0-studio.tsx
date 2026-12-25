@@ -259,7 +259,10 @@ function activityLabel(node: string, activity: Activity | null): string {
 }
 
 function workDirectoryText(folder: FileSystemDirectoryHandle | null): string {
-  const name = folder?.name?.trim();
+  if (!folder) return "尚未設定工作目錄";
+  const pathValue = (folder as FileSystemDirectoryHandle & { path?: unknown }).path;
+  if (typeof pathValue === "string" && pathValue.trim()) return pathValue.trim();
+  const name = folder.name?.trim();
   return name ? name : "尚未設定工作目錄";
 }
 
@@ -1770,8 +1773,8 @@ export function Idef0Studio() {
         <article className="wb-edit">
           {selected ? (
             <>
-              <b>名稱</b>
-              <h3>功能名稱</h3>
+              <b>作業屬性</b>
+              <h3>名稱</h3>
               <input
                 id="name"
                 value={draft.name}
@@ -1798,11 +1801,6 @@ export function Idef0Studio() {
                 }}
               />
               <hr />
-              <small>
-                每列一項。型態從清單選擇。也可從選單插入本圖與上層的編號流程。
-                <br />
-                同名輸出自動接到輸入或控制。通道只在本層顯現，分支要指定上層編號。
-              </small>
               {(
                 [
                   ["inputs", "I 輸入", "#235da6"],
