@@ -85,23 +85,82 @@ export function switchOpenOptions(startIn?: FileSystemHandle | null): {
   return options;
 }
 
-export async function pickSwitchFile(
+export async function pickSwitchFileHandle(
   startIn?: FileSystemHandle | null,
-): Promise<{ name: string; text: string; handle: FileSystemFileHandle } | null> {
+): Promise<FileSystemFileHandle | null> {
   if (!canOpenFilePicker() || !window.showOpenFilePicker) return null;
   try {
     const [handle] = await window.showOpenFilePicker(switchOpenOptions(startIn));
-    if (!handle) return null;
-    const file = await handle.getFile();
-    return { name: file.name, text: await file.text(), handle };
+    return handle ?? null;
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") return null;
     if (startIn && error instanceof DOMException) {
       try {
         const [handle] = await window.showOpenFilePicker(switchOpenOptions());
-        if (!handle) return null;
-        const file = await handle.getFile();
-        return { name: file.name, text: await file.text(), handle };
+        return handle ?? null;
+      } catch (retryError) {
+        if (retryError instanceof DOMException && retryError.name === "AbortError") return null;
+        throw retryError;
+      }
+    }
+    throw error;
+  }
+}
+
+export async function pickSwitchFile(
+  startIn?: FileSystemHandle | null,
+): Promise<{ name: string; text: string; handle: FileSystemFileHandle } | null> {
+  const handle = await pickSwitchFileHandle(startIn);
+  if (!handle) return null;
+  const file = await handle.getFile();
+  return { name: file.name, text: await file.text(), handle };
+}
+
+type DirectoryPermissionHandle = FileSystemDirectoryHandle & {
+  queryPermission?: (opts: { mode: "read" | "readwrite" }) => Promise<PermissionState>;
+  requestPermission?: (opts: { mode: "read" | "readwrite" }) => Promise<PermissionState>;
+};
+
+export async function directoryWriteGranted(
+  directory: FileSystemDirectoryHandle,
+): Promise<boolean> {
+  const permission = directory as DirectoryPermissionHandle;
+  if (!permission.queryPermission) return true;
+  return (await permission.queryPermission({ mode: "readwrite" })) === "granted";
+}
+
+export async function ensureDirectoryWritePermission(
+  directory: FileSystemDirectoryHandle,
+): Promise<boolean> {
+  if (await directoryWriteGranted(directory)) return true;
+  const permission = directory as DirectoryPermissionHandle;
+  if (!permission.requestPermission) return true;
+  return (await permission.requestPermission({ mode: "readwrite" })) === "granted";
+}
+
+export async function pickWorkDirectory(
+  startIn?: FileSystemHandle | null,
+): Promise<FileSystemDirectoryHandle | null> {
+  if (!canPickDirectory() || !window.showDirectoryPicker) return null;
+  try {
+    const options: {
+      mode: "readwrite";
+      id: string;
+      startIn?: FileSystemHandle;
+    } = {
+      mode: "readwrite",
+      id: WORK_PICKER_ID,
+    };
+    if (startIn) options.startIn = startIn;
+    return await window.showDirectoryPicker(options);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") return null;
+    if (startIn && error instanceof DOMException) {
+      try {
+        return await window.showDirectoryPicker({
+          mode: "readwrite",
+          id: WORK_PICKER_ID,
+        });
       } catch (retryError) {
         if (retryError instanceof DOMException && retryError.name === "AbortError") return null;
         throw retryError;

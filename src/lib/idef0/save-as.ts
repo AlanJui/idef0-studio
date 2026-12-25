@@ -39,9 +39,21 @@ export async function directoryContainingFile(
   if (!file) return directory;
   try {
     const path = await directory.resolve(file);
-    return path && path.length > 0 ? directory : null;
+    return path && path.length === 1 ? directory : null;
   } catch {
     return null;
+  }
+}
+
+export async function imgsDirectoryExists(
+  directory: FileSystemDirectoryHandle,
+): Promise<boolean> {
+  try {
+    await directory.getDirectoryHandle(IMGS_FOLDER_NAME);
+    return true;
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "NotFoundError") return false;
+    throw error;
   }
 }
 
@@ -49,6 +61,9 @@ export async function ensureImgsDirectory(
   directory: FileSystemDirectoryHandle,
 ): Promise<FileSystemDirectoryHandle | null> {
   try {
+    if (await imgsDirectoryExists(directory)) {
+      return await directory.getDirectoryHandle(IMGS_FOLDER_NAME);
+    }
     return await directory.getDirectoryHandle(IMGS_FOLDER_NAME, { create: true });
   } catch {
     try {

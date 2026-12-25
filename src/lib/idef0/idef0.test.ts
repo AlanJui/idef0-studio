@@ -18,10 +18,13 @@ import { createBlankModel, decomposeActivity, modelToProject, projectToModel } f
 import { dumpProjectYaml, parseProjectTree } from "./yaml";
 import { SWITCH_FILE_PATTERN, SWITCH_OPEN_FILTERS, switchOpenOptions } from "./folder";
 import {
+  directoryContainingFile,
   embedCompanionImages,
+  ensureImgsDirectory,
   exportSuggestedName,
   exportUsesImgsFolder,
   IMGS_FOLDER_NAME,
+  imgsDirectoryExists,
   payloadForSavedName,
   savePickerOptions,
   WORK_PICKER_ID,
@@ -1238,6 +1241,38 @@ test("切換後的工作目錄會成為匯出與企劃書另存的預設位置",
   assert.equal(exportUsesImgsFolder("Markdown"), false);
   assert.equal(exportUsesImgsFolder("zip"), false);
   assert.equal(exportUsesImgsFolder("本層 YAML"), false);
+});
+
+test("取得工作目錄權限後會先檢查 imgs，沒有才建立", async () => {
+  const created: string[] = [];
+  const missing = {
+    async resolve() {
+      return ["專案.yaml"];
+    },
+    async getDirectoryHandle(name: string, options?: { create?: boolean }) {
+      if (name !== "imgs") throw new DOMException("missing", "NotFoundError");
+      if (!options?.create) throw new DOMException("missing", "NotFoundError");
+      created.push(name);
+      return { name, kind: "directory" };
+    },
+  } as unknown as FileSystemDirectoryHandle;
+  const file = { name: "專案.yaml", kind: "file" } as FileSystemFileHandle;
+  assert.equal(await directoryContainingFile(missing, file), missing);
+  assert.equal(await imgsDirectoryExists(missing), false);
+  const made = await ensureImgsDirectory(missing);
+  assert.equal(made?.name, "imgs");
+  assert.deepEqual(created, ["imgs"]);
+
+  const existing = {
+    async getDirectoryHandle(name: string, options?: { create?: boolean }) {
+      if (options?.create) created.push("recreated");
+      return { name, kind: "directory" };
+    },
+  } as unknown as FileSystemDirectoryHandle;
+  assert.equal(await imgsDirectoryExists(existing), true);
+  const kept = await ensureImgsDirectory(existing);
+  assert.equal(kept?.name, "imgs");
+  assert.deepEqual(created, ["imgs"]);
 });
 
 test("另存 Markdown 時可把同批 SVG 嵌進文件", () => {

@@ -11,8 +11,11 @@ import {
 import {
   canOpenFilePicker,
   canPickDirectory,
+  directoryWriteGranted,
+  ensureDirectoryWritePermission,
   folderStore,
-  pickSwitchFile,
+  pickSwitchFileHandle,
+  pickWorkDirectory,
   putFiles,
   workAnchorStore,
 } from "@/lib/idef0/folder";
@@ -865,7 +868,38 @@ export function Idef0Studio() {
     } catch {
       // The file handle can still start later Save As dialogs in this session.
     }
-    await refreshImgsFolder(folder, handle);
+  }
+
+  async function rememberWorkDirectory(directory: FileSystemDirectoryHandle) {
+    setFolder(directory);
+    try {
+      await folderStore("write", directory);
+    } catch {
+      // The directory handle can still create imgs in this session.
+    }
+  }
+
+  async function obtainSwitchDirectory(
+    file: FileSystemFileHandle,
+  ): Promise<FileSystemDirectoryHandle | null> {
+    if (folder && (await directoryContainingFile(folder, file))) {
+      if (await directoryWriteGranted(folder)) return folder;
+      if (await ensureDirectoryWritePermission(folder)) return folder;
+    }
+    const picked = await pickWorkDirectory(file);
+    if (!picked) {
+      setError("未取得工作目錄權限，圖檔匯出無法建立 imgs。");
+      return null;
+    }
+    if (!(await directoryContainingFile(picked, file))) {
+      setError("請選擇剛開啟的專案檔所在的工作目錄。");
+      return null;
+    }
+    if (!(await ensureDirectoryWritePermission(picked))) {
+      setError("未取得工作目錄的寫入權限。");
+      return null;
+    }
+    return picked;
   }
 
   async function saveExportPayload(
@@ -995,14 +1029,26 @@ export function Idef0Studio() {
       return;
     }
     try {
-      const picked = await pickSwitchFile(currentWorkStart());
-      if (!picked) return;
-      if (!picked.text.trim()) {
-        setError(`無法開啟 ${picked.name}，目前專案仍保持開啟。`);
+      const handle = await pickSwitchFileHandle(currentWorkStart());
+      if (!handle) return;
+      const directory = await obtainSwitchDirectory(handle);
+      if (directory) {
+        await rememberWorkDirectory(directory);
+        await refreshImgsFolder(directory, handle);
+        setStatus(
+          imgsFolderRef.current
+            ? "已取得工作目錄，imgs 已就緒"
+            : "已取得工作目錄，但無法建立 imgs",
+        );
+      }
+      const file = await handle.getFile();
+      const text = await file.text();
+      if (!text.trim()) {
+        setError(`無法開啟 ${file.name}，目前專案仍保持開啟。`);
         return;
       }
-      await rememberSwitchHandle(picked.handle);
-      await openProjectYaml(picked.name, picked.text);
+      await rememberSwitchHandle(handle);
+      await openProjectYaml(file.name, text);
     } catch (err) {
       setError(
         err instanceof Error
@@ -2201,7 +2247,7 @@ export function Idef0Studio() {
                 <li>
                   請使用可信任的簡單
                   YAML。自動暫存依瀏覽器而定，關閉前請另存。圓點是分流，弧線代表跨線不相接。I、C、O、M
-                  編號依上層排列，問號表示上層未列。密集標籤或回饋線可能交疊，可查介面清單。按「切換」開啟專案檔後，該檔所在目錄會成為工作目錄。右欄先選匯出格式，再按「匯出」，會出現另存新檔對話框，預設此工作目錄。若瀏覽器已授予該工作目錄的寫入權限，SVG、PNG、DOT 與 Graphviz 會先建立 imgs 並預設到該資料夾。按「製作《系統企劃書》」選擇範本後按「另存新檔」，同樣預設此工作目錄。範本一存「系統企劃書.md」，內含
+                  編號依上層排列，問號表示上層未列。密集標籤或回饋線可能交疊，可查介面清單。按「切換」開啟專案檔後，會再取得該檔所在工作目錄的權限；若沒有 imgs 子目錄，會立刻建立。右欄先選匯出格式，再按「匯出」，會出現另存新檔對話框。SVG、PNG、DOT 與 Graphviz 預設到工作目錄下的 imgs；其他格式預設此工作目錄。按「製作《系統企劃書》」選擇範本後按「另存新檔」，同樣預設此工作目錄。範本一存「系統企劃書.md」，內含
                   Graphviz
                   附錄；範本二存「系統企劃書.md」，內含表格、檢核清單與圖檔。也可下載 ZIP。右欄可匯出本層 SVG、PNG、DOT、Graphviz、Markdown + SVG
                   或本層 YAML。Graphviz
