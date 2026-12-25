@@ -1770,7 +1770,7 @@ export function Idef0Studio() {
         <article className="wb-edit">
           {selected ? (
             <>
-              <b>{activityLabel(diagram.node, selected)}　名稱</b>
+              <b>名稱</b>
               <h3>功能名稱</h3>
               <input
                 id="name"
