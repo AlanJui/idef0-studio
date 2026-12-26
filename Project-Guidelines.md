@@ -167,6 +167,7 @@ ui_regions:
   - `panel-control`: **C 控制**
   - `panel-mechanism`: **M 機制**
   - `panel-note`: **N 附註**
+  - `btn-icom-up`、`btn-icom-down`：↑ 上移、↓ 下移，同欄有多列時顯示
   - `btn-apply`: 套用修改
   - `btn-enter-child`: 進入子圖／分解作業
   - `btn-delete-activity`: 刪除作業

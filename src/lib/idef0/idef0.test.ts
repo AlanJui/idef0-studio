@@ -53,7 +53,7 @@ import {
   remapSameLayerOutputCodes,
   resolveItem,
 } from "./icom-ref";
-import { findActivity, insertProcess, moveProcess, updateActivity } from "./model";
+import { findActivity, insertProcess, moveProcess, removeProcess, updateActivity } from "./model";
 import { deleteFlowType, typeName } from "./type-list";
 
 function segmentCrossesBox(start: Point, end: Point, box: LayoutBox): boolean {
@@ -882,8 +882,7 @@ test("同層輸出改型態後，以編號連接的輸入跟著更新", () => {
       index === 0 ? { name: item.name, type: ".html檔案" } : item,
     ),
   }));
-  const after = findActivity(model, "A1")!.activity;
-  model = canonicalizeModel(remapSameLayerOutputCodes(model, "A0", "A1", before, after));
+  model = canonicalizeModel(remapSameLayerOutputCodes(model, "A0", "A1", before.outputs.map((_, i) => i)));
   assert.equal(model.diagrams.A0.activities[1]?.inputs[0]?.code, "A1.O1");
   assert.equal(
     typeName(
@@ -938,8 +937,12 @@ test("下層邊界 ICOM 只存編號，上層改名後下層跟著更新", () =>
       index === 2 ? { name: "TTS API", type: "" } : item,
     ),
   }));
-  const after = findActivity(model, "A0")!.activity;
-  model = canonicalizeModel(remapChildIcomCodes(model, "A0", before, after));
+  model = canonicalizeModel(remapChildIcomCodes(model, "A0", {
+    input: before.inputs.map((_, i) => i),
+    output: before.outputs.map((_, i) => i),
+    control: before.controls.map((_, i) => i),
+    mechanism: before.mechanisms.map((_, i) => i),
+  }));
   assert.equal(model.diagrams["A-0"].activities[0]?.mechanisms[2]?.name, "TTS API");
   assert.equal(model.diagrams.A0.activities[1]?.mechanisms[0]?.code, "M3");
   assert.equal(
@@ -1304,4 +1307,73 @@ test("完整專案拒絕重複的型態編號或名稱", () => {
   const prefix = "name: 範例\nprocess: []\ntypes:\n  - { id: 1, name: 文件 }\n  - ";
   assert.throws(() => parseProjectTree(prefix + '{ id: "1", name: 人員 }'), /型態編號重複：1/);
   assert.throws(() => parseProjectTree(prefix + "{ id: 2, name: 文件 }"), /型態名稱重複：文件/);
+});
+
+function minimalModel() {
+  return projectToModel(parseProjectTree(exampleYaml("minimal")));
+}
+
+test("插入、移動及刪除前一作業後，同層和子圖參照跟著原作業", () => {
+  const original = minimalModel();
+  const snapshot = dumpProjectYaml(original);
+  const inserted = insertProcess(original, "A0", "A1", "before", "前置");
+  assert.equal(inserted.diagrams.A0.activities[2].inputs[0].code, "A2.O1");
+  assert.equal(inserted.diagrams.A2.activities[1].inputs[0].code, "A21.O1");
+  const moved = moveProcess(inserted, "A0", "A2", 1);
+  assert.equal(moved.diagrams.A0.activities[1].inputs[0].code, "A3.O1");
+  assert.equal(moved.diagrams.A3.activities[1].inputs[0].code, "A31.O1");
+  const deleted = removeProcess(moved, "A0", "A1");
+  assert.equal(deleted.diagrams.A0.activities[0].inputs[0].code, "A2.O1");
+  assert.equal(deleted.diagrams.A2.activities[1].inputs[0].code, "A21.O1");
+  assert.equal(dumpProjectYaml(moveProcess(deleted, "A0", "A2", -1)), snapshot);
+  assert.equal(dumpProjectYaml(original), snapshot);
+});
+
+test("輸入或控制仍參照來源時，刪除作業不改動模型", () => {
+  const model = minimalModel();
+  assert.equal(removeProcess(model, "A0", "A1"), model);
+  const consumer = model.diagrams.A0.activities[1];
+  consumer.controls = consumer.inputs;
+  consumer.inputs = [];
+  assert.equal(removeProcess(model, "A0", "A1"), model);
+  consumer.controls = [];
+  const next = removeProcess(model, "A0", "A1");
+  assert.equal(next.diagrams.A1, undefined);
+  assert.equal(next.diagrams.A0.activities[0].name, "確認訂單");
+  assert.ok(model.diagrams.A1);
+});
+
+test("同名輸出重排時按原列更新輸入、控制及下層輸出，禁止刪除後遞補", () => {
+  const model = minimalModel();
+  const [source, consumer] = model.diagrams.A0.activities;
+  source.outputs.unshift({ ...source.outputs[0] });
+  consumer.controls = [{ ...consumer.inputs[0] }];
+  const origins = { input: [0], control: [0], output: [undefined, 0], mechanism: [0] };
+  const child = remapChildIcomCodes(model, "A1", origins);
+  const next = remapSameLayerOutputCodes(child, "A0", "A1", origins.output);
+  assert.equal(next.diagrams.A1.activities[1].outputs[0].code, "O2");
+  assert.equal(next.diagrams.A0.activities[1].inputs[0].code, "A1.O2");
+  assert.equal(next.diagrams.A0.activities[1].controls[0].code, "A1.O2");
+  assert.throws(() => remapSameLayerOutputCodes(model, "A0", "A1", [1]), /A2 仍參照 A1.O1/);
+  assert.throws(() => remapChildIcomCodes(model, "A1", { ...origins, output: [1] }), /A12 仍參照 A1.O1/);
+});
+
+test("上層 ICOM 重排涵蓋分支、一般參照及下一層解析", () => {
+  const model = minimalModel();
+  const root = model.diagrams["A-0"].activities[0];
+  for (const items of [root.inputs, root.outputs, root.controls, root.mechanisms]) {
+    items.unshift({ name: "新增", type: "1" });
+  }
+  model.diagrams.A0.activities[1].controls = [{ name: "分支", type: "2", branch: "C1" }];
+  const order = [undefined, 0];
+  const next = remapChildIcomCodes(model, "A0", {
+    input: order, output: order, control: order, mechanism: order,
+  });
+  const [first, second] = next.diagrams.A0.activities;
+  assert.equal(first.inputs[0].code, "I2");
+  assert.equal(first.controls[0].code, "C2");
+  assert.equal(first.mechanisms[0].code, "M2");
+  assert.equal(second.controls[0].branch, "C2");
+  assert.equal(second.outputs[0].code, "O2");
+  assert.equal(resolveItem(next, "A1", "input", next.diagrams.A1.activities[0].inputs[0]).name, "原始訂單");
 });

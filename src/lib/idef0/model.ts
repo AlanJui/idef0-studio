@@ -1,4 +1,4 @@
-import { canonicalizeModel } from "./icom-ref";
+import { canonicalizeModel, parseInternalOutputCode } from "./icom-ref";
 import type { Activity, Diagram, IcomItem, IcomKind, Idef0Model } from "./types";
 
 export function emptyIcom(): IcomItem {
@@ -279,7 +279,7 @@ export function addNamedProcesses(
   });
 }
 
-function collectDescendantNodes(model: Idef0Model, activityId: string): string[] {
+export function collectDescendantNodes(model: Idef0Model, activityId: string): string[] {
   const nodes: string[] = [];
   const childNode = childDiagramNode(activityId);
   const diagram = model.diagrams[childNode];
@@ -291,28 +291,14 @@ function collectDescendantNodes(model: Idef0Model, activityId: string): string[]
   return nodes;
 }
 
-function remapDiagramTree(
-  model: Idef0Model,
-  fromNode: string,
-  toNode: string
-): void {
-  if (fromNode === toNode) return;
-  const diagram = model.diagrams[fromNode];
-  if (!diagram) return;
-  delete model.diagrams[fromNode];
-  const activities = diagram.activities.map((activity, index) => {
-    const number = index + 1;
-    const nextId = activityIdFor(toNode, number);
-    const oldChild = childDiagramNode(activity.id);
-    const newChild = childDiagramNode(nextId);
-    if (model.diagrams[oldChild]) remapDiagramTree(model, oldChild, newChild);
-    return { ...cloneActivity(activity), id: nextId, number };
+export function outputConsumers(diagram: Diagram, producer: string): string[] {
+  return diagram.activities.flatMap((activity) => {
+    if (activity.id === producer) return [];
+    const usesOutput = [...activity.inputs, ...activity.controls].some(
+      (item) => parseInternalOutputCode(item.code ?? "")?.activityId === producer,
+    );
+    return usesOutput ? [activity.id] : [];
   });
-  model.diagrams[toNode] = {
-    node: toNode,
-    title: diagram.title,
-    activities,
-  };
 }
 
 export function removeProcess(
@@ -322,6 +308,8 @@ export function removeProcess(
 ): Idef0Model {
   const diagram = model.diagrams[node];
   if (!diagram || node === "A-0") return model;
+  if (!diagram.activities.some((activity) => activity.id === activityId)) return model;
+  if (outputConsumers(diagram, activityId).length) return model;
   const next = cloneModel(model);
   for (const descendant of collectDescendantNodes(next, activityId)) {
     delete next.diagrams[descendant];
@@ -329,22 +317,8 @@ export function removeProcess(
   const kept = next.diagrams[node].activities.filter(
     (activity) => activity.id !== activityId
   );
-  const remapped: Activity[] = [];
-  for (const [index, activity] of kept.entries()) {
-    const number = index + 1;
-    const nextId = activityIdFor(node, number);
-    const oldChild = childDiagramNode(activity.id);
-    const newChild = childDiagramNode(nextId);
-    if (oldChild !== newChild && next.diagrams[oldChild]) {
-      remapDiagramTree(next, oldChild, newChild);
-    }
-    remapped.push({ ...cloneActivity(activity), id: nextId, number });
-  }
-  if (remapped.length === 0) {
-    delete next.diagrams[node];
-  } else {
-    next.diagrams[node] = { ...next.diagrams[node], activities: remapped };
-  }
+  if (kept.length) return renumberLayer(next, node, kept);
+  delete next.diagrams[node];
   return next;
 }
 
@@ -422,37 +396,7 @@ export function moveProcess(
   const activities = [...next.diagrams[node].activities];
   const [moved] = activities.splice(index, 1);
   activities.splice(target, 0, moved!);
-  next.diagrams[node] = { ...next.diagrams[node], activities };
-
-  const idMap = new Map<string, string>();
-  activities.forEach((activity, position) => {
-    planDescendantIds(next, activity.id, activityIdFor(node, position + 1), idMap);
-  });
-
-  const rebuilt: Record<string, Diagram> = {};
-  const staleKeys = new Set<string>();
-  activities.forEach((activity, position) => {
-    rebuildMovedDiagrams(
-      next,
-      activity.id,
-      activityIdFor(node, position + 1),
-      rebuilt,
-      staleKeys,
-    );
-  });
-  for (const key of staleKeys) delete next.diagrams[key];
-  Object.assign(next.diagrams, rebuilt);
-
-  next.diagrams[node] = {
-    ...next.diagrams[node],
-    activities: activities.map((activity, position) => ({
-      ...cloneActivity(activity),
-      id: activityIdFor(node, position + 1),
-      number: position + 1,
-    })),
-  };
-  remapInternalOutputCodes(next, idMap);
-  return canonicalizeModel(next);
+  return renumberLayer(next, node, activities);
 }
 
 function renumberLayer(

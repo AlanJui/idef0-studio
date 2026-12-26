@@ -41,6 +41,7 @@ import {
 } from "@/lib/idef0/layer-export";
 import {
   canonicalizeModel,
+  type IcomOrigins,
   remapChildIcomCodes,
   remapSameLayerOutputCodes,
   resolveItem,
@@ -57,6 +58,8 @@ import {
   listDiagramNodes,
   moveProcess,
   parentDiagramNode,
+  collectDescendantNodes,
+  outputConsumers,
   removeProcess,
   updateActivity,
 } from "@/lib/idef0/model";
@@ -121,6 +124,7 @@ const JUMP_FIELDS: Record<string, string> = {
 };
 
 type IcomDraft = {
+  origin?: number;
   name: string;
   type: string;
   code?: string;
@@ -191,10 +195,11 @@ function itemsDraft(
   node?: string,
   kind?: IcomKind,
 ): IcomDraft[] {
-  return items.map((item) => {
+  return items.map((item, origin) => {
     const resolved =
       model && node && kind ? resolveItem(model, node, kind, item) : item;
     const draft: IcomDraft = {
+      origin,
       name: resolved.name,
       type: resolved.type,
     };
@@ -226,16 +231,17 @@ function itemsFromDraft(
   model: Idef0Model,
   node: string,
   kind: IcomKind,
+  origins: IcomOrigins,
 ): IcomItem[] {
   return rows.flatMap((row) => {
     const name = row.name.trim();
+    if (!name && (!row.code || row.local || row.branch)) return [];
+    origins[kind].push(row.origin);
     const type = row.type.trim();
     if (row.branch?.trim()) {
-      if (!name) return [];
       return [{ name, type, branch: row.branch.trim() }];
     }
     if (row.local) {
-      if (!name) return [];
       return [{ name, type, local: true }];
     }
     if (row.code) {
@@ -248,7 +254,6 @@ function itemsFromDraft(
         return [{ name: "", type: "", code: row.code }];
       }
     }
-    if (!name) return [];
     return [{ name, type }];
   });
 }
@@ -651,31 +656,25 @@ export function Idef0Studio() {
       alert("每個功能都需要 name，深度上限 30");
       return;
     }
-    commit((current) => {
-      const before = findActivity(current, selected.id)?.activity;
-      let next = updateActivity(current, diagram.node, selected.id, (activity) => ({
-        ...activity,
-        name,
-        description: draft.description,
-        note: draft.note,
-        inputs: itemsFromDraft(draft.inputs, current, diagram.node, "input"),
-        outputs: itemsFromDraft(draft.outputs, current, diagram.node, "output"),
-        controls: itemsFromDraft(draft.controls, current, diagram.node, "control"),
-        mechanisms: itemsFromDraft(draft.mechanisms, current, diagram.node, "mechanism"),
-      }));
-      const after = findActivity(next, selected.id)?.activity;
-      if (before && after) {
-        next = remapChildIcomCodes(next, selected.id, before, after);
-        next = remapSameLayerOutputCodes(
-          next,
-          diagram.node,
-          selected.id,
-          before,
-          after,
-        );
-      }
-      return next;
-    });
+    const origins: IcomOrigins = { input: [], output: [], control: [], mechanism: [] };
+    let next = updateActivity(model, diagram.node, selected.id, (activity) => ({
+      ...activity,
+      name,
+      description: draft.description,
+      note: draft.note,
+      inputs: itemsFromDraft(draft.inputs, model, diagram.node, "input", origins),
+      outputs: itemsFromDraft(draft.outputs, model, diagram.node, "output", origins),
+      controls: itemsFromDraft(draft.controls, model, diagram.node, "control", origins),
+      mechanisms: itemsFromDraft(draft.mechanisms, model, diagram.node, "mechanism", origins),
+    }));
+    try {
+      next = remapChildIcomCodes(next, selected.id, origins);
+      next = remapSameLayerOutputCodes(next, diagram.node, selected.id, origins.output);
+    } catch (error) {
+      alert(error instanceof Error ? error.message : String(error));
+      return;
+    }
+    commit(() => next);
   }
 
   const focusEditorField = useCallback(
@@ -803,7 +802,15 @@ export function Idef0Studio() {
 
   function deleteSelected(activity = selected) {
     if (!activity || diagram.node === "A-0") return;
-    if (!confirm("刪除此功能及全部子層，後續編號會遞補。")) return;
+    if (!guardDirty()) return;
+    const consumers = outputConsumers(diagram, activity.id);
+    if (consumers.length) {
+      alert(`${consumers.join("、")} 仍參照 ${activity.id} 的輸出，請先解除參照再刪除。`);
+      return;
+    }
+    const children = collectDescendantNodes(model, activity.id);
+    const affected = children.length ? `及子圖 ${children.join("、")}` : "";
+    if (!confirm(`刪除作業 ${activity.id}「${activity.name}」${affected}？後續編號會遞補。`)) return;
     const next = removeProcess(model, diagram.node, activity.id);
     const remain = next.diagrams[diagram.node]?.activities ?? [];
     if (!remain.length) {
@@ -819,7 +826,7 @@ export function Idef0Studio() {
     activity = selected,
   ) {
     if (diagram.node === "A-0") return;
-    if (diagram.activities.length >= 7) return;
+    if (diagram.activities.length >= 7 || !guardDirty()) return;
     const next = insertProcess(
       model,
       diagram.node,
@@ -842,6 +849,7 @@ export function Idef0Studio() {
 
   function moveSelected(delta: -1 | 1, activity = selected) {
     if (!activity || diagram.node === "A-0") return;
+    if (!guardDirty()) return;
     const index = diagram.activities.findIndex((item) => item.id === activity.id);
     const target = index + delta;
     if (index < 0 || target < 0 || target >= diagram.activities.length) return;
@@ -1866,19 +1874,43 @@ export function Idef0Studio() {
                           </option>
                         ))}
                       </select>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDraft((current) => ({
-                            ...current,
-                            [field]: (current[field] as IcomDraft[]).filter((_, itemIndex) => itemIndex !== index),
-                          }));
-                          setDirty(true);
-                          setStatus("修改尚未套用");
-                        }}
-                      >
-                        刪
-                      </button>
+                      <div className="wb-icom-actions">
+                        {rows.length > 1 && [-1, 1].map((delta) => {
+                          const target = index + delta;
+                          const action = delta < 0 ? "上移" : "下移";
+                          return (
+                            <button
+                              key={delta}
+                              type="button"
+                              aria-label={`${action}${label}第 ${index + 1} 列`}
+                              title={action}
+                              disabled={target < 0 || target >= rows.length}
+                              onClick={() => {
+                                const reordered = [...rows];
+                                reordered.splice(target, 0, ...reordered.splice(index, 1));
+                                setDraft({ ...draft, [field]: reordered });
+                                setDirty(true);
+                                setStatus("修改尚未套用");
+                              }}
+                            >
+                              {delta < 0 ? "↑" : "↓"}
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDraft((current) => ({
+                              ...current,
+                              [field]: (current[field] as IcomDraft[]).filter((_, itemIndex) => itemIndex !== index),
+                            }));
+                            setDirty(true);
+                            setStatus("修改尚未套用");
+                          }}
+                        >
+                          刪
+                        </button>
+                      </div>
                       {diagram.node !== "A-0" ? (
                         <>
                           <select
@@ -1892,16 +1924,17 @@ export function Idef0Studio() {
                                 [field]: (current[field] as IcomDraft[]).map((item, itemIndex) => {
                                   if (itemIndex !== index) return item;
                                   if (mode === "tunnel") {
-                                    return { name: item.name, type: item.type, local: true };
+                                    return { origin: item.origin, name: item.name, type: item.type, local: true };
                                   }
                                   if (mode === "branch") {
                                     return {
+                                      origin: item.origin,
                                       name: item.name,
                                       type: item.type,
                                       branch: item.branch || parentChoices[0]?.code || "",
                                     };
                                   }
-                                  return { name: item.name, type: item.type };
+                                  return { origin: item.origin, name: item.name, type: item.type };
                                 }),
                               }));
                               setDirty(true);

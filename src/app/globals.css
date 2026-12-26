@@ -111,6 +111,8 @@ button:hover, .active { background: #def4ef; color: #006555; }
 .wb-icom-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 4px; align-items: center; margin: 4px 0 10px; }
 .wb-icom-row input, .wb-icom-row select { width: 100%; margin: 0; }
 .wb-icom-row button { padding: 4px 7px; }
+.wb-icom-actions { display: flex; gap: 2px; }
+.wb-icom-actions button { min-width: 24px; padding-inline: 4px; }
 .wb-icom-row select[aria-label$="畫法"] { grid-column: 1; }
 .wb-icom-row select[aria-label$="上層編號"] { grid-column: 2 / span 2; }
 .wb-type-table { width: 100%; border-collapse: collapse; margin: 8px 0 12px; }

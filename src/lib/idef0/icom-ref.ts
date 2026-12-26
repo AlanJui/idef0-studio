@@ -1,7 +1,6 @@
 import {
   childDiagramNode,
   cloneActivity,
-  cloneItem,
   cloneModel,
   contextActivity,
   itemsOf,
@@ -260,43 +259,41 @@ function canonicalizeItem(
   return kept;
 }
 
+// Draft positions are transient. A new row has no original position.
+export type IcomOrigins = Record<IcomKind, (number | undefined)[]>;
+
+function referencedIndex(
+  origins: (number | undefined)[],
+  oldIndex: number,
+  source: string,
+  consumer: string,
+): number {
+  const index = origins.indexOf(oldIndex);
+  if (index < 0) {
+    throw new Error(`${consumer} 仍參照 ${source}，請先解除參照再刪除。按 Esc 可放棄本次修改。`);
+  }
+  return index;
+}
+
 /** Keep same-layer consumers pointing at the same producer output after an edit. */
 export function remapSameLayerOutputCodes(
   model: Idef0Model,
   diagramNode: string,
   activityId: string,
-  before: Activity,
-  after: Activity,
+  origins: IcomOrigins["output"],
 ): Idef0Model {
-  if (diagramNode === "A-0") return model;
-  const diagram = model.diagrams[diagramNode];
-  if (!diagram) return model;
+  if (diagramNode === "A-0" || !model.diagrams[diagramNode]) return model;
   const next = cloneModel(model);
   const child = next.diagrams[diagramNode];
-  if (!child) return next;
-  const beforeNames = before.outputs.map((item) =>
-    resolveItem(model, diagramNode, "output", item).name.trim(),
-  );
-  const afterNames = after.outputs.map((item) =>
-    resolveItem(next, diagramNode, "output", item).name.trim(),
-  );
-
   child.activities = child.activities.map((activity) => {
-    if (activity.id === activityId) return activity;
     const updated = cloneActivity(activity);
-    for (const kind of ["input", "control"] as IcomKind[]) {
-      const remapped = itemsOf(updated, kind).flatMap((item) => {
+    for (const kind of ["input", "control"] as const) {
+      const remapped = itemsOf(updated, kind).map((item) => {
         const code = itemCode(item);
         const parsed = parseInternalOutputCode(code);
-        if (!parsed || parsed.activityId !== activityId) return [cloneItem(item)];
-        const oldName = beforeNames[parsed.index];
-        if (!oldName) return [];
-        let nextIndex = afterNames.findIndex((name) => name === oldName);
-        if (nextIndex < 0 && parsed.index < afterNames.length) {
-          nextIndex = parsed.index;
-        }
-        if (nextIndex < 0) return [];
-        return [{ name: "", type: "", code: internalOutputCode(activityId, nextIndex) }];
+        if (!parsed || parsed.activityId !== activityId) return item;
+        const index = referencedIndex(origins, parsed.index, code, activity.id);
+        return { ...item, code: internalOutputCode(activityId, index) };
       });
       Object.assign(updated, setItems(updated, kind, remapped));
     }
@@ -333,71 +330,26 @@ export function canonicalizeModel(model: Idef0Model): Idef0Model {
   return seedTypeList(next);
 }
 
-function resolvedNames(
-  model: Idef0Model,
-  node: string,
-  activity: Activity,
-  kind: IcomKind,
-): string[] {
-  const parentNode = node;
-  return itemsOf(activity, kind).map((item) => {
-    if (parentNode === "A-0") return item.name.trim();
-    return resolveItem(model, parentNode, kind, item).name.trim();
-  });
-}
-
-/** Keep child codes pointing at the same parent flows after a parent ICOM edit. */
+/** Rebind direct child references, including branches, by original row. */
 export function remapChildIcomCodes(
   model: Idef0Model,
   activityId: string,
-  before: Activity,
-  after: Activity,
+  origins: IcomOrigins,
 ): Idef0Model {
-  const childNode = childDiagramNode(activityId);
-  const diagram = model.diagrams[childNode];
-  if (!diagram) return model;
-  const foundParentNode =
-    activityId === "A0" ? "A-0" : parentDiagramNode(childNode) ?? "A-0";
+  const node = childDiagramNode(activityId);
+  if (!model.diagrams[node]) return model;
   const next = cloneModel(model);
-  const child = next.diagrams[childNode];
-  if (!child) return next;
-
-  for (const kind of ICOM_KINDS) {
-    const beforeNames = resolvedNames(model, foundParentNode, before, kind);
-    const afterNames = resolvedNames(next, foundParentNode, after, kind);
-    child.activities = child.activities.map((activity) => {
-      const updated = cloneActivity(activity);
-      const remapped = itemsOf(updated, kind).flatMap((item) => {
-        const branch = item.branch?.trim() ?? "";
-        if (branch) {
-          const parsedBranch = parseIcomCode(branch);
-          if (!parsedBranch || parsedBranch.kind !== kind) return [cloneItem(item)];
-          const oldName = beforeNames[parsedBranch.index];
-          if (!oldName) return [];
-          let nextIndex = afterNames.findIndex((name) => name === oldName);
-          if (nextIndex < 0 && parsedBranch.index < afterNames.length) {
-            nextIndex = parsedBranch.index;
-          }
-          if (nextIndex < 0) return [];
-          return [{ ...cloneItem(item), branch: icomCodeAt(kind, nextIndex) }];
-        }
-        const code = itemCode(item);
-        if (!code) return [cloneItem(item)];
+  for (const activity of next.diagrams[node].activities) {
+    for (const kind of ICOM_KINDS) {
+      for (const item of itemsOf(activity, kind)) {
+        const code = item.branch?.trim() || itemCode(item);
         const parsed = parseIcomCode(code);
-        if (!parsed || parsed.kind !== kind) return [cloneItem(item)];
-        const oldName = beforeNames[parsed.index];
-        if (!oldName) return [];
-        let nextIndex = afterNames.findIndex((name) => name === oldName);
-        // In-place rename or type edit keeps the same parent slot.
-        if (nextIndex < 0 && parsed.index < afterNames.length) {
-          nextIndex = parsed.index;
-        }
-        if (nextIndex < 0) return [];
-        return [codedItem(kind, nextIndex)];
-      });
-      Object.assign(updated, setItems(updated, kind, remapped));
-      return updated;
-    });
+        if (!parsed || parsed.kind !== kind) continue;
+        const index = referencedIndex(origins[kind], parsed.index, activityId + "." + code, activity.id);
+        const key = item.branch ? "branch" : "code";
+        item[key] = icomCodeAt(kind, index);
+      }
+    }
   }
   return next;
 }
