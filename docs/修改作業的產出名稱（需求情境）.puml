@@ -1,0 +1,28 @@
+@startuml
+' 訪談草案。確認、放棄及共用名稱均為待核對的假設。
+title 修改作業的產出名稱（需求訪談草案）
+hide footbox
+skinparam defaultFontName Microsoft JhengHei
+skinparam shadowing false
+
+actor "使用者（小林）" as User
+participant "系統" as System
+
+User -> System : 「審核訂單」這一步會交出哪些資料？
+System --> User : 「審核結果」和「審核紀錄」
+
+loop 第一次提出新名稱，或想再改一次
+  User -> System : 提出「審核結果」的新名稱
+  System --> User : 顯示這次提出的名稱，其他項目不變
+end
+
+alt 小林確認採用「訂單審核結果」
+  User -> System : 確認使用這個名稱
+  System --> User : 名稱已更新
+  User -> System : 「通知客戶」這一步會收到什麼？
+  System --> User : 原來的「審核結果」現在叫「訂單審核結果」
+else 小林決定放棄
+  User -> System : 放棄這次修改
+  System --> User : 兩個步驟都保留原名「審核結果」
+end
+@enduml

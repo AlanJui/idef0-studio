@@ -1,0 +1,73 @@
+@startuml
+' 使用案例：從快顯功能表定位並編輯指定作業的 ICOM 欄位。
+' 主情境：分析人員從 A1 切換至 A2，修改第一筆輸出名稱並套用。
+' 前提：A2 已存在。操作起點為畫布上的 A2 作業方塊。
+' 成功結果：A2 輸出與相關參照同步更新。套用不等於寫入專案檔。
+' 其他欄位：I 輸入、C 控制、M 機制沿用相同流程。
+' alt / else 表示互斥分支，opt 表示條件成立才執行，loop 表示重複操作。
+title 從作業快顯功能表編輯 ICOM
+hide footbox
+skinparam defaultFontName Microsoft JhengHei
+skinparam shadowing false
+skinparam backgroundColor white
+skinparam sequence {
+  ParticipantBackgroundColor #E2F3F0
+  ParticipantBorderColor #146E68
+  ArrowColor #234563
+  LifeLineBorderColor #738A9C
+  GroupBorderColor #456079
+  GroupBackgroundColor #EAF1F8
+}
+
+actor "分析人員" as User
+boundary "畫布與快顯功能表" as Menu
+control "工作臺" as Studio
+boundary "作業屬性" as Panel
+entity "專案模型" as Model
+
+== 選擇作業與欄位 ==
+User -> Menu : 在 A2 按右鍵
+Menu --> User : 顯示作業管理、作業編輯指令
+User -> Menu : 點選【O 輸出】
+Menu -> Studio : 關閉選單，要求定位 A2 的輸出
+
+alt 切換作業且原作業有未套用的修改
+  Studio --> User : 保留原作業與草稿，提示先套用或按 Esc
+else 可以定位
+  opt 目標作業與目前作業不同
+    Studio -> Model : 讀取 A2
+    Model --> Studio : A2 作業資料
+    Studio -> Panel : 選取 A2 並建立草稿
+  end
+  Studio -> Panel : 捲動至【O 輸出】
+  alt 草稿已有輸出
+    Panel -> Panel : 游標移至第一列名稱
+  else 草稿沒有輸出
+    Panel -> Panel : 顯示空白列並聚焦，不寫入模型
+  end
+  Panel --> User : 可直接輸入
+
+  loop 仍要調整草稿（零次或多次）
+    User -> Panel : 新增、改名、刪除或移動一列
+    Panel --> User : 顯示更新後的草稿
+  end
+
+  alt 按【套用修改】
+    User -> Panel : 套用修改
+    Panel -> Studio : 提交草稿
+    Studio -> Model : 檢查受影響的參照
+    Model --> Studio : 檢查結果
+    alt 仍有參照阻止刪除
+      Studio --> User : 指出使用處，保留草稿與原模型
+    else 檢查通過
+      Studio -> Model : 更新作業與參照
+      Studio --> User : 顯示套用結果
+    end
+  else 按 Esc 放棄
+    User -> Panel : Esc
+    Panel -> Panel : 還原為已套用的內容
+  else 僅查看後離開
+    User -> Panel : 未修改，離開欄位
+  end
+end
+@enduml

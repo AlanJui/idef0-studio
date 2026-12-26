@@ -1,0 +1,18 @@
+#!/bin/bash
+# VS Code runs in WSL; the Windows JVM needs Windows paths.
+set -eu
+args=()
+for arg in "$@"; do
+  case "$arg" in
+    -Dplantuml.include.path=*)
+      IFS=: read -ra dirs <<< "${arg#*=}"
+      paths=""
+      for dir in "${dirs[@]}"; do
+        [[ -z "$dir" ]] || paths+="${paths:+;}$(wslpath -w "$dir")"
+      done
+      arg="-Dplantuml.include.path=$paths" ;;
+    /*) arg=$(wslpath -w "$arg") ;;
+  esac
+  args+=("$arg")
+done
+exec java.exe -Dfile.encoding=UTF-8 "${args[@]}"
